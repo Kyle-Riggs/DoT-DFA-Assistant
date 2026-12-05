@@ -13,6 +13,7 @@ authors = [{ name = "Kyle Riggs" }]
 dependencies = [
     "PyYAML>=6.0",
     "jsonschema>=4.18",
+    "Pillow>=10.1",
 ]
 
 [project.optional-dependencies]
