@@ -23,7 +23,7 @@ dev = ["pytest>=8.0"]
 where = ["src"]
 
 [tool.setuptools.package-data]
-dfa_assistant = ["schemas/*.json"]
+dfa_assistant = ["schemas/*.json", "schemas/*.sql"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,0 +1,167 @@
+import sqlite3
+from itertools import count
+
+import pytest
+
+from dfa_assistant.states import HaltReason, RunState, TransitionError
+from dfa_assistant.store import RunStore, StoreError
+
+S = RunState
+
+
+@pytest.fixture
+def store(tmp_path):
+    ticks = count()
+    ids = count(1)
+    s = RunStore(tmp_path / "carrier.sqlite",
+                 clock=lambda: f"2026-06-15T00:00:{next(ticks):02d}+00:00",
+                 new_id=lambda: f"run-{next(ids)}")
+    yield s
+    s.close()
+
+
+def new_run(store, **over):
+    args = dict(driver_ref="drv-001", driver_class="cdl", medical_variance=False,
+                evaluation_date="2026-06-15", folder_path="fixtures/drv-001",
+                rule_set_id="cfr49-391.51-interstate-property", rule_set_version="1")
+    args.update(over)
+    return store.create_run(**args)
+
+
+def test_run_record_round_trips_and_has_no_state_until_registered(store):
+    run_id = new_run(store, medical_variance=True, model_id="m", model_version="1", prompt_version="p1")
+    rec = store.get_run(run_id)
+    assert (rec.run_id, rec.driver_class, rec.medical_variance, rec.model_id) == ("run-1", "cdl", True, "m")
+    assert store.current_state(run_id) is None
+
+
+def test_full_lifecycle_is_logged_in_order(store):
+    run_id = new_run(store)
+    for target in (S.REGISTERED, S.PREPARED, S.VALUES_IN_REVIEW, S.FINDINGS_IN_REVIEW, S.REVIEWED, S.EXPORTED):
+        store.advance(run_id, target)
+    assert [e.state for e in store.state_history(run_id)] == [
+        S.REGISTERED, S.PREPARED, S.VALUES_IN_REVIEW, S.FINDINGS_IN_REVIEW, S.REVIEWED, S.EXPORTED]
+    assert store.current_state(run_id) is S.EXPORTED
+
+
+def test_illegal_move_is_refused_and_not_logged(store):
+    run_id = new_run(store)
+    store.advance(run_id, S.REGISTERED)
+    with pytest.raises(TransitionError):
+        store.advance(run_id, S.EXPORTED)
+    assert store.current_state(run_id) is S.REGISTERED
+    assert len(store.state_history(run_id)) == 1
+
+
+def test_correction_starts_a_new_round(store):
+    run_id = new_run(store)
+    for target in (S.REGISTERED, S.PREPARED, S.VALUES_IN_REVIEW):
+        store.advance(run_id, target)
+    assert store.current_round(run_id) == 0
+    store.advance(run_id, S.FINDINGS_IN_REVIEW)
+    assert store.current_round(run_id) == 1
+    store.advance(run_id, S.VALUES_IN_REVIEW, detail="value corrected")
+    store.advance(run_id, S.FINDINGS_IN_REVIEW)
+    assert store.current_round(run_id) == 2
+
+
+def test_model_unavailable_halts_and_resumes_in_prepared(store):
+    run_id = new_run(store)
+    store.advance(run_id, S.REGISTERED)
+    store.advance(run_id, S.PREPARED)
+    store.halt(run_id, HaltReason.MODEL_UNAVAILABLE, "runtime not reachable")
+    assert store.current_state(run_id) is S.HALTED
+    assert store.state_history(run_id)[-1].halt_reason is HaltReason.MODEL_UNAVAILABLE
+    assert store.resume(run_id) is S.PREPARED
+    store.advance(run_id, S.VALUES_IN_REVIEW)  # carries on from where it stopped
+
+
+def test_checksum_change_voids_the_run(store):
+    run_id = new_run(store)
+    for target in (S.REGISTERED, S.PREPARED, S.VALUES_IN_REVIEW, S.FINDINGS_IN_REVIEW, S.REVIEWED):
+        store.advance(run_id, target)
+    store.halt(run_id, HaltReason.CHECKSUM_CHANGED, "drv-001/mvr.png")
+    with pytest.raises(TransitionError, match="voided"):
+        store.resume(run_id)
+    with pytest.raises(TransitionError):
+        store.advance(run_id, S.EXPORTED)
+
+
+def test_resume_requires_a_halted_run(store):
+    run_id = new_run(store)
+    store.advance(run_id, S.REGISTERED)
+    with pytest.raises(TransitionError, match="only a halted run"):
+        store.resume(run_id)
+
+
+def test_unknown_run_is_an_error(store):
+    with pytest.raises(StoreError, match="no run"):
+        store.current_state("nope")
+
+
+def test_driver_class_is_constrained(store):
+    with pytest.raises(sqlite3.IntegrityError):
+        new_run(store, driver_class="truck")
+
+
+def test_state_survives_reopening_the_file(tmp_path):
+    path = tmp_path / "carrier.sqlite"
+    with RunStore(path) as s:
+        run_id = new_run(s)
+        s.advance(run_id, S.REGISTERED)
+    with RunStore(path) as s:
+        assert s.current_state(run_id) is S.REGISTERED
+
+
+@pytest.mark.parametrize("sql", [
+    "DELETE FROM runs",
+    "DELETE FROM run_state_log",
+    "UPDATE runs SET driver_class = 'non_cdl'",
+    "UPDATE run_state_log SET state = 'exported'",
+])
+def test_runs_and_state_log_are_append_only(store, sql):
+    run_id = new_run(store)
+    store.advance(run_id, S.REGISTERED)
+    with pytest.raises(sqlite3.IntegrityError, match="append-only|immutable"):
+        with store.conn:
+            store.conn.execute(sql)
+
+
+def _seed_value_and_finding(store):
+    run_id = new_run(store)
+    c = store.conn
+    with c:
+        c.execute("INSERT INTO documents VALUES ('d1', ?, 'mvr.png', 'png', 10, 'abc', 'readable', NULL, 1, 't')", (run_id,))
+        c.execute("INSERT INTO candidate_values VALUES ('v1', ?, 'd1', 1, 'inquiry_date', '2026-01-02', 'model', 'm', 'candidate', NULL, 0, NULL)", (run_id,))
+        c.execute("INSERT INTO findings VALUES ('f1', ?, 1, 'RS-02', NULL, '49 CFR 391.51(b)(2)', 'satisfied', 'recordkeeping', 's', 'a', '[]', 'candidate')", (run_id,))
+    return run_id
+
+
+def test_value_status_may_change_but_value_may_not(store):
+    _seed_value_and_finding(store)
+    with store.conn:
+        store.conn.execute("UPDATE candidate_values SET status = 'accepted' WHERE value_id = 'v1'")
+    with pytest.raises(sqlite3.IntegrityError, match="only status"):
+        with store.conn:
+            store.conn.execute("UPDATE candidate_values SET value = '2026-01-03' WHERE value_id = 'v1'")
+
+
+def test_finding_outcome_and_citation_cannot_be_corrected_directly(store):
+    _seed_value_and_finding(store)
+    with store.conn:
+        store.conn.execute("UPDATE findings SET status = 'corrected', severity = 'disqualifying' WHERE finding_id = 'f1'")
+    for sql in ("UPDATE findings SET outcome = 'missing'", "UPDATE findings SET citation = 'x'"):
+        with pytest.raises(sqlite3.IntegrityError, match="only status, severity"):
+            with store.conn:
+                store.conn.execute(sql)
+
+
+def test_correct_and_reject_actions_require_a_reason(store):
+    run_id = _seed_value_and_finding(store)
+    insert = "INSERT INTO review_actions (run_id, item_kind, item_id, action, reason, reviewer, at) VALUES (?, 'value', 'v1', ?, ?, 'kr', 't')"
+    with store.conn:
+        store.conn.execute(insert, (run_id, "accept", None))
+    for action, reason in (("correct", None), ("reject", "  ")):
+        with pytest.raises(sqlite3.IntegrityError):
+            with store.conn:
+                store.conn.execute(insert, (run_id, action, reason))
