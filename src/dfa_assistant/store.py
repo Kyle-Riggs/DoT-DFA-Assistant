@@ -120,6 +120,31 @@ class ItemLink:
 
 
 @dataclass(frozen=True)
+class ReviewAction:
+    """One entry of the append-only review log (A2 7.3, NFR-06)."""
+    item_kind: str  # value | finding
+    item_id: str
+    action: str  # accept | correct | reject
+    prior_value: str | None
+    new_value: str | None
+    reason: str | None
+    reviewer: str
+
+
+@dataclass(frozen=True)
+class ReviewChange:
+    """Everything one reviewer action changes, committed together (A2 I-11)."""
+    action: ReviewAction | None = None
+    value_status: tuple[str, str] | None = None  # (value_id, new status)
+    finding_update: tuple[str, str, str | None, str | None] | None = None  # (finding_id, status, severity, action)
+    new_value: ValueRecord | None = None
+    unresolved: UnresolvedEntry | None = None
+    link: tuple[str, str, str | None] | None = None  # (rule_id, doc_id, reason)
+    reviewer: str | None = None  # for a link, which has no action row
+    return_to_values: bool = False  # PR-18: a changed value after evaluation sends the run back
+
+
+@dataclass(frozen=True)
 class StateEntry:
     seq: int
     state: RunState
@@ -259,7 +284,60 @@ class RunStore:
                                  "WHERE run_id = ? ORDER BY entry_id", (run_id,)).fetchall()
         return [UnresolvedEntry(**dict(r)) for r in rows]
 
-    # ---- review actions ------------------------------------------------------------
+    # ---- review actions -------------------------------------------------------------
+
+    def commit_review(self, run_id: str, change: ReviewChange) -> None:
+        """Apply one reviewer action and its log entry in a single transaction: all or nothing.
+
+        The caller (the review service) decides what the action changes; this
+        method only guarantees that the changes and the log entry commit together.
+        """
+        if change.return_to_values:
+            check_forward(self.current_state(run_id), RunState.VALUES_IN_REVIEW)
+        at = self._clock()
+        c = self.conn
+        with c:
+            if change.action:
+                a = change.action
+                c.execute("INSERT INTO review_actions (run_id, item_kind, item_id, action, prior_value, new_value, "
+                          "reason, reviewer, at) VALUES (?,?,?,?,?,?,?,?,?)",
+                          (run_id, a.item_kind, a.item_id, a.action, a.prior_value, a.new_value, a.reason,
+                           a.reviewer, at))
+            if change.value_status:
+                value_id, status = change.value_status
+                if c.execute("UPDATE candidate_values SET status = ? WHERE value_id = ? AND run_id = ?",
+                             (status, value_id, run_id)).rowcount != 1:
+                    raise StoreError(f"no value {value_id} in run {run_id}")
+            if change.finding_update:
+                finding_id, status, severity, action_text = change.finding_update
+                if c.execute("UPDATE findings SET status = ?, severity = ?, action_required = ? "
+                             "WHERE finding_id = ? AND run_id = ?",
+                             (status, severity, action_text, finding_id, run_id)).rowcount != 1:
+                    raise StoreError(f"no finding {finding_id} in run {run_id}")
+            if change.new_value:
+                v = change.new_value
+                c.execute("INSERT INTO candidate_values VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                          (v.value_id, run_id, v.doc_id, v.page, v.field, v.value, v.origin, v.model_id, v.status,
+                           v.flags, v.round, v.replaces))
+            if change.unresolved:
+                e = change.unresolved
+                c.execute("INSERT INTO unresolved_entries VALUES (?,?,?,?,?,?)",
+                          (e.entry_id, run_id, e.doc_id, e.reason, e.affected_item, e.detail))
+            if change.link:
+                rule_id, doc_id, reason = change.link
+                c.execute("INSERT INTO item_links (run_id, rule_id, doc_id, reviewer, reason, at) VALUES (?,?,?,?,?,?)",
+                          (run_id, rule_id, doc_id, change.reviewer, reason, at))
+            if change.return_to_values:
+                c.execute("INSERT INTO run_state_log (run_id, state, halt_reason, detail, at) VALUES (?,?,?,?,?)",
+                          (run_id, RunState.VALUES_IN_REVIEW.value, None, "returned for re-evaluation", at))
+
+    def review_log(self, run_id: str) -> list[dict]:
+        self.get_run(run_id)
+        return [dict(r) for r in self.conn.execute(
+            "SELECT action_id, item_kind, item_id, action, prior_value, new_value, reason, reviewer, at "
+            "FROM review_actions WHERE run_id = ? ORDER BY action_id", (run_id,))]
+
+    # ---- review action counts ------------------------------------------------------------
 
     def review_action_counts(self, run_id: str) -> dict[str, dict[str, int]]:
         """Counts of accept / correct / reject actions, per item kind (value, finding)."""

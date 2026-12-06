@@ -276,3 +276,28 @@ def test_review_action_counts(store):
         store.conn.execute(insert, (run_id, "finding", "f1", "accept", None))
     assert store.review_action_counts(run_id) == {
         "value": {"accept": 1, "correct": 0, "reject": 1}, "finding": {"accept": 1, "correct": 0, "reject": 0}}
+
+
+def test_commit_review_is_all_or_nothing(store):
+    from dfa_assistant.store import ReviewAction, ReviewChange, ValueRecord
+    run_id = _seed_value_and_finding(store)
+    good = ReviewChange(action=ReviewAction("value", "v1", "accept", "2026-01-02", "2026-01-02", None, "kr"),
+                        value_status=("v1", "accepted"))
+    store.commit_review(run_id, good)
+    assert store.values(run_id)[0].status == "accepted" and len(store.review_log(run_id)) == 1
+    # the correction row collides with an existing id, so the action row and status change roll back too
+    bad = ReviewChange(action=ReviewAction("value", "v1", "correct", "2026-01-02", "2026-01-03", "typo", "kr"),
+                       value_status=("v1", "corrected"),
+                       new_value=ValueRecord("v1", "d1", 1, "inquiry_date", "2026-01-03", "reviewer", None, "accepted", None, 0, "v1"))
+    with pytest.raises(sqlite3.IntegrityError):
+        store.commit_review(run_id, bad)
+    assert store.values(run_id)[0].status == "accepted" and len(store.review_log(run_id)) == 1
+
+
+def test_commit_review_refuses_unknown_items(store):
+    from dfa_assistant.store import ReviewChange
+    run_id = _seed_value_and_finding(store)
+    with pytest.raises(StoreError, match="no value"):
+        store.commit_review(run_id, ReviewChange(value_status=("nope", "accepted")))
+    with pytest.raises(StoreError, match="no finding"):
+        store.commit_review(run_id, ReviewChange(finding_update=("nope", "accepted", None, None)))
