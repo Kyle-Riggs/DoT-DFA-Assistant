@@ -9,9 +9,10 @@ through their own methods on this class.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import uuid
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from importlib import resources
 from pathlib import Path
@@ -63,6 +64,49 @@ class DocumentRecord:
     read_state: str  # readable | unreadable
     read_reason: str | None
     page_count: int | None
+
+
+@dataclass(frozen=True)
+class ValueRecord:
+    """A candidate value (A2 7.3). field is "document_type" or a declared date field."""
+    value_id: str
+    doc_id: str
+    page: int
+    field: str
+    value: str
+    origin: str  # model | reviewer
+    model_id: str | None
+    status: str  # candidate | accepted | corrected | rejected
+    flags: str | None
+    round: int
+    replaces: str | None = None
+
+
+@dataclass(frozen=True)
+class FindingRecord:
+    finding_id: str
+    round: int
+    rule_id: str | None
+    doc_id: str | None
+    citation: str
+    outcome: str
+    severity: str | None
+    statement: str
+    action_required: str | None
+    anchors: list = field(default_factory=list)  # list of dicts: doc_id, filename, page, field
+    status: str = "candidate"
+    governing_doc: str | None = None
+    superseded: list = field(default_factory=list)
+    linked: list = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class ItemLink:
+    rule_id: str
+    doc_id: str
+    reviewer: str
+    reason: str | None
+    at: str
 
 
 @dataclass(frozen=True)
@@ -164,6 +208,90 @@ class RunStore:
             "SELECT doc_id, filename, file_type, size_bytes, sha256, read_state, read_reason, page_count "
             "FROM documents WHERE run_id = ? ORDER BY doc_id", (run_id,)).fetchall()
         return [DocumentRecord(**dict(r)) for r in rows]
+
+    def mark_unreadable(self, doc_id: str, reason: str) -> None:
+        """Downgrade a readable document to unreadable (Preparation found no usable text)."""
+        with self.conn:
+            cur = self.conn.execute(
+                "UPDATE documents SET read_state = 'unreadable', read_reason = ?, page_count = NULL WHERE doc_id = ?",
+                (reason, doc_id))
+        if cur.rowcount != 1:
+            raise StoreError(f"no document {doc_id}")
+
+    # ---- values ---------------------------------------------------------------
+
+    def add_values(self, run_id: str, values: list[ValueRecord]) -> None:
+        self.get_run(run_id)
+        with self.conn:
+            self.conn.executemany(
+                "INSERT INTO candidate_values VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                [(v.value_id, run_id, v.doc_id, v.page, v.field, v.value, v.origin, v.model_id, v.status,
+                  v.flags, v.round, v.replaces) for v in values])
+
+    def values(self, run_id: str) -> list[ValueRecord]:
+        self.get_run(run_id)
+        rows = self.conn.execute(
+            "SELECT value_id, doc_id, page, field, value, origin, model_id, status, flags, round, replaces "
+            "FROM candidate_values WHERE run_id = ? ORDER BY value_id", (run_id,)).fetchall()
+        return [ValueRecord(**dict(r)) for r in rows]
+
+    # ---- links -----------------------------------------------------------------
+
+    def add_link(self, run_id: str, *, rule_id: str, doc_id: str, reviewer: str, reason: str | None = None) -> None:
+        self.get_run(run_id)
+        with self.conn:
+            self.conn.execute("INSERT INTO item_links (run_id, rule_id, doc_id, reviewer, reason, at) VALUES (?,?,?,?,?,?)",
+                              (run_id, rule_id, doc_id, reviewer, reason, self._clock()))
+
+    def links(self, run_id: str) -> list[ItemLink]:
+        self.get_run(run_id)
+        rows = self.conn.execute("SELECT rule_id, doc_id, reviewer, reason, at FROM item_links WHERE run_id = ? "
+                                 "ORDER BY link_id", (run_id,)).fetchall()
+        return [ItemLink(**dict(r)) for r in rows]
+
+    # ---- evaluation rounds and findings ----------------------------------------------
+
+    def record_evaluation(self, run_id: str, findings: list[FindingRecord], unmatched: list[str]) -> int:
+        """Enter Findings in review and store the round's findings, all in one transaction."""
+        check_forward(self.current_state(run_id), RunState.FINDINGS_IN_REVIEW)
+        rnd = self.current_round(run_id) + 1
+        if any(f.round != rnd for f in findings):
+            raise StoreError(f"findings must belong to round {rnd}")
+        at = self._clock()
+        with self.conn:
+            self.conn.execute("INSERT INTO run_state_log (run_id, state, halt_reason, detail, at) VALUES (?,?,?,?,?)",
+                              (run_id, RunState.FINDINGS_IN_REVIEW.value, None, f"round {rnd}", at))
+            self.conn.execute("INSERT INTO evaluation_rounds VALUES (?,?,?,?)",
+                              (run_id, rnd, json.dumps(unmatched), at))
+            self.conn.executemany(
+                "INSERT INTO findings (finding_id, run_id, round, rule_id, doc_id, citation, outcome, severity, "
+                "statement, action_required, anchors, status, governing_doc, superseded, linked) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                [(f.finding_id, run_id, f.round, f.rule_id, f.doc_id, f.citation, f.outcome, f.severity,
+                  f.statement, f.action_required, json.dumps(f.anchors), f.status, f.governing_doc,
+                  json.dumps(f.superseded), json.dumps(f.linked)) for f in findings])
+        return rnd
+
+    def findings(self, run_id: str, round: int | None = None) -> list[FindingRecord]:
+        """Findings of one round; by default the live (latest) round. Earlier rounds stay stored."""
+        rnd = self.current_round(run_id) if round is None else round
+        rows = self.conn.execute(
+            "SELECT finding_id, round, rule_id, doc_id, citation, outcome, severity, statement, action_required, "
+            "anchors, status, governing_doc, superseded, linked FROM findings WHERE run_id = ? AND round = ? "
+            "ORDER BY rowid", (run_id, rnd)).fetchall()
+        out = []
+        for r in rows:
+            d = dict(r)
+            for key in ("anchors", "superseded", "linked"):
+                d[key] = json.loads(d[key])
+            out.append(FindingRecord(**d))
+        return out
+
+    def unmatched(self, run_id: str, round: int | None = None) -> list[str]:
+        rnd = self.current_round(run_id) if round is None else round
+        row = self.conn.execute("SELECT unmatched FROM evaluation_rounds WHERE run_id = ? AND round = ?",
+                                (run_id, rnd)).fetchone()
+        return json.loads(row[0]) if row else []
 
     # ---- state ------------------------------------------------------------
 

@@ -90,7 +90,31 @@ CREATE TABLE findings (
     action_required TEXT,
     anchors         TEXT NOT NULL,
     status          TEXT NOT NULL CHECK (status IN ('candidate', 'accepted', 'corrected', 'rejected')),
+    governing_doc   TEXT REFERENCES documents(doc_id),
+    superseded      TEXT NOT NULL DEFAULT '[]',
+    linked          TEXT NOT NULL DEFAULT '[]',
     CHECK ((rule_id IS NULL) <> (outcome <> 'unreadable'))
+);
+
+-- One row per evaluation round: when it ran and which readable documents no rule used.
+CREATE TABLE evaluation_rounds (
+    run_id        TEXT NOT NULL REFERENCES runs(run_id),
+    round         INTEGER NOT NULL,
+    unmatched     TEXT NOT NULL,
+    evaluated_at  TEXT NOT NULL,
+    PRIMARY KEY (run_id, round)
+);
+
+-- A reviewer's statement that an unreadable file appears to be a required item (FR-22).
+CREATE TABLE item_links (
+    link_id   INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id    TEXT NOT NULL REFERENCES runs(run_id),
+    rule_id   TEXT NOT NULL,
+    doc_id    TEXT NOT NULL REFERENCES documents(doc_id),
+    reviewer  TEXT NOT NULL,
+    reason    TEXT,
+    at        TEXT NOT NULL,
+    UNIQUE (run_id, doc_id)
 );
 
 CREATE TABLE review_actions (
@@ -115,15 +139,27 @@ CREATE TRIGGER no_delete_documents BEFORE DELETE ON documents BEGIN SELECT RAISE
 CREATE TRIGGER no_delete_values BEFORE DELETE ON candidate_values BEGIN SELECT RAISE(ABORT, 'append-only: candidate_values'); END;
 CREATE TRIGGER no_delete_unresolved BEFORE DELETE ON unresolved_entries BEGIN SELECT RAISE(ABORT, 'append-only: unresolved_entries'); END;
 CREATE TRIGGER no_delete_findings BEFORE DELETE ON findings BEGIN SELECT RAISE(ABORT, 'append-only: findings'); END;
+CREATE TRIGGER no_delete_rounds BEFORE DELETE ON evaluation_rounds BEGIN SELECT RAISE(ABORT, 'append-only: evaluation_rounds'); END;
+CREATE TRIGGER no_delete_links BEFORE DELETE ON item_links BEGIN SELECT RAISE(ABORT, 'append-only: item_links'); END;
 CREATE TRIGGER no_delete_actions BEFORE DELETE ON review_actions BEGIN SELECT RAISE(ABORT, 'append-only: review_actions'); END;
 
 -- Records that are never changed.
 CREATE TRIGGER no_update_runs BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'immutable: runs'); END;
 CREATE TRIGGER no_update_pins BEFORE UPDATE ON rule_set_pins BEGIN SELECT RAISE(ABORT, 'immutable: rule_set_pins'); END;
 CREATE TRIGGER no_update_state BEFORE UPDATE ON run_state_log BEGIN SELECT RAISE(ABORT, 'immutable: run_state_log'); END;
-CREATE TRIGGER no_update_documents BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT, 'immutable: documents'); END;
+CREATE TRIGGER no_update_rounds BEFORE UPDATE ON evaluation_rounds BEGIN SELECT RAISE(ABORT, 'immutable: evaluation_rounds'); END;
+CREATE TRIGGER no_update_links BEFORE UPDATE ON item_links BEGIN SELECT RAISE(ABORT, 'immutable: item_links'); END;
 CREATE TRIGGER no_update_unresolved BEFORE UPDATE ON unresolved_entries BEGIN SELECT RAISE(ABORT, 'immutable: unresolved_entries'); END;
 CREATE TRIGGER no_update_actions BEFORE UPDATE ON review_actions BEGIN SELECT RAISE(ABORT, 'immutable: review_actions'); END;
+
+-- A document may only be downgraded, readable -> unreadable with a reason, when
+-- Preparation finds no usable text (A2 7.7). Nothing else about it changes.
+CREATE TRIGGER documents_downgrade_only BEFORE UPDATE ON documents
+WHEN NOT (OLD.read_state = 'readable' AND NEW.read_state = 'unreadable' AND NEW.read_reason IS NOT NULL
+  AND NEW.doc_id IS OLD.doc_id AND NEW.run_id IS OLD.run_id AND NEW.filename IS OLD.filename
+  AND NEW.file_type IS OLD.file_type AND NEW.size_bytes IS OLD.size_bytes AND NEW.sha256 IS OLD.sha256
+  AND NEW.registered_at IS OLD.registered_at)
+BEGIN SELECT RAISE(ABORT, 'documents: only a readable -> unreadable downgrade with a reason is allowed'); END;
 
 -- A value's status may change; nothing else about it may (a correction is a new row).
 CREATE TRIGGER value_status_only BEFORE UPDATE ON candidate_values
@@ -138,4 +174,5 @@ CREATE TRIGGER finding_review_fields_only BEFORE UPDATE ON findings
 WHEN NEW.finding_id IS NOT OLD.finding_id OR NEW.run_id IS NOT OLD.run_id OR NEW.round IS NOT OLD.round
   OR NEW.rule_id IS NOT OLD.rule_id OR NEW.doc_id IS NOT OLD.doc_id OR NEW.citation IS NOT OLD.citation
   OR NEW.outcome IS NOT OLD.outcome OR NEW.statement IS NOT OLD.statement OR NEW.anchors IS NOT OLD.anchors
+  OR NEW.governing_doc IS NOT OLD.governing_doc OR NEW.superseded IS NOT OLD.superseded OR NEW.linked IS NOT OLD.linked
 BEGIN SELECT RAISE(ABORT, 'only status, severity, and action may change on findings'); END;

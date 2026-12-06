@@ -133,7 +133,8 @@ def _seed_value_and_finding(store):
     with c:
         c.execute("INSERT INTO documents VALUES ('d1', ?, 'mvr.png', 'png', 10, 'abc', 'readable', NULL, 1, 't')", (run_id,))
         c.execute("INSERT INTO candidate_values VALUES ('v1', ?, 'd1', 1, 'inquiry_date', '2026-01-02', 'model', 'm', 'candidate', NULL, 0, NULL)", (run_id,))
-        c.execute("INSERT INTO findings VALUES ('f1', ?, 1, 'RS-02', NULL, '49 CFR 391.51(b)(2)', 'satisfied', 'recordkeeping', 's', 'a', '[]', 'candidate')", (run_id,))
+        c.execute("INSERT INTO findings (finding_id, run_id, round, rule_id, doc_id, citation, outcome, severity, statement, action_required, anchors, status) "
+                  "VALUES ('f1', ?, 1, 'RS-02', NULL, '49 CFR 391.51(b)(2)', 'satisfied', 'recordkeeping', 's', 'a', '[]', 'candidate')", (run_id,))
     return run_id
 
 
@@ -193,3 +194,63 @@ def test_document_batch_is_all_or_nothing(store):
     with pytest.raises(sqlite3.IntegrityError):
         store.add_documents(run_id, [_doc("d01", "a.png"), _doc("d02", "a.png")])  # duplicate filename
     assert store.documents(run_id) == []
+
+
+def test_document_can_only_be_downgraded_to_unreadable(store):
+    run_id = new_run(store)
+    store.add_documents(run_id, [_doc("d01", "a.png"), _doc("d02", "b.png", "unreadable", "corrupt")])
+    store.mark_unreadable("d01", "no_usable_text")
+    assert store.documents(run_id)[0].read_state == "unreadable"
+    with pytest.raises(sqlite3.IntegrityError, match="only a readable -> unreadable"):
+        with store.conn:
+            store.conn.execute("UPDATE documents SET read_state = 'readable', read_reason = NULL WHERE doc_id = 'd02'")
+    with pytest.raises(sqlite3.IntegrityError, match="only a readable -> unreadable"):
+        with store.conn:
+            store.conn.execute("UPDATE documents SET sha256 = 'x' WHERE doc_id = 'd02'")
+    with pytest.raises(StoreError, match="no document"):
+        store.mark_unreadable("nope", "no_usable_text")
+
+
+def test_values_round_trip(store):
+    from dfa_assistant.store import ValueRecord
+    run_id = new_run(store)
+    store.add_documents(run_id, [_doc("d01", "a.png")])
+    v = ValueRecord("v1", "d01", 1, "document_type", "application", "model", "m", "candidate", None, 0)
+    store.add_values(run_id, [v])
+    assert store.values(run_id) == [v]
+
+
+def test_record_evaluation_is_atomic_and_rounds_are_kept(store):
+    from dfa_assistant.store import FindingRecord
+    run_id = new_run(store)
+    for target in (S.REGISTERED, S.PREPARED, S.VALUES_IN_REVIEW):
+        store.advance(run_id, target)
+    f1 = FindingRecord("f-r1", 1, "RS-01", None, "§ 391.51(b)(1)", "missing", "recordkeeping", "s", "a")
+    assert store.record_evaluation(run_id, [f1], ["d9"]) == 1
+    assert store.current_state(run_id) is S.FINDINGS_IN_REVIEW
+    assert store.findings(run_id) == [f1] and store.unmatched(run_id) == ["d9"]
+    # a duplicate finding id aborts the whole round: no state change, no round row
+    store.advance(run_id, S.VALUES_IN_REVIEW)
+    dup = FindingRecord("f-r1", 2, "RS-01", None, "§ 391.51(b)(1)", "missing", "recordkeeping", "s", "a")
+    with pytest.raises(sqlite3.IntegrityError):
+        store.record_evaluation(run_id, [dup], [])
+    assert store.current_state(run_id) is S.VALUES_IN_REVIEW and store.current_round(run_id) == 1
+    f2 = FindingRecord("f-r2", 2, "RS-01", None, "§ 391.51(b)(1)", "satisfied", None, "s", None)
+    store.record_evaluation(run_id, [f2], [])
+    assert store.findings(run_id) == [f2] and store.findings(run_id, round=1) == [f1]
+
+
+def test_record_evaluation_refused_outside_value_review(store):
+    run_id = new_run(store)
+    store.advance(run_id, S.REGISTERED)
+    with pytest.raises(TransitionError):
+        store.record_evaluation(run_id, [], [])
+
+
+def test_links_round_trip_and_one_link_per_document(store):
+    run_id = new_run(store)
+    store.add_documents(run_id, [_doc("d01", "a.png", "unreadable", "corrupt")])
+    store.add_link(run_id, rule_id="RS-03", doc_id="d01", reviewer="kr", reason="looks like the road test")
+    assert [(l.rule_id, l.doc_id) for l in store.links(run_id)] == [("RS-03", "d01")]
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_link(run_id, rule_id="RS-01", doc_id="d01", reviewer="kr")
