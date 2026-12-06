@@ -24,7 +24,7 @@ pytest
 Every push and pull request runs `.github/workflows/ci.yml`:
 
 - **secret-scan**: gitleaks over the full history (NFR-03). A finding fails the build; remove the secret and rotate it, because history keeps it.
-- **tests**: `pytest` on Python 3.10 and 3.12.
+- **tests**: `pytest` on Python 3.10 and 3.12, with Tesseract installed. Locally, tests that need Tesseract skip if it is not found (set `DFA_TESSERACT_CMD` if it is installed but not on PATH).
 
 ## Pull requests
 

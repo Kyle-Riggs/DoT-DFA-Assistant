@@ -1,7 +1,8 @@
 # Runs on every push and pull request.
 #  - secret-scan: NFR-03, "an automated secret scan returns zero findings on every commit".
 #    gitleaks scans the full history, so a secret added and later removed is still caught.
-#  - tests: the pytest suite on the oldest and newest supported Python.
+#  - tests: the pytest suite on the oldest and newest supported Python, with Tesseract
+#    installed so the real-OCR tests run rather than skip.
 name: CI
 
 on:
@@ -29,6 +30,8 @@ jobs:
         python-version: ["3.10", "3.12"]
     steps:
       - uses: actions/checkout@v4
+      - name: Install Tesseract OCR
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-eng
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
