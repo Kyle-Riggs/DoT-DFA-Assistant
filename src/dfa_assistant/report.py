@@ -81,7 +81,8 @@ def compose(store: RunStore, run_id: str) -> dict[str, Any]:
             "evaluation_date": run.evaluation_date,
             "evaluation_round": store.current_round(run_id),
             "rule_set": {"id": pin.rule_set_id, "version": pin.rule_set_version, "sha256": pin.rule_set_sha256},
-            "model": {"id": run.model_id, "version": run.model_version, "prompt_version": run.prompt_version},
+            "model": _model_section(store, run),
+            "ocr": _ocr_section(store, run_id),
             "ground_truth_values": sum(1 for v in values if v.flags == GROUND_TRUTH_FLAG),
         },
         "escalation": [
@@ -105,6 +106,20 @@ def compose(store: RunStore, run_id: str) -> dict[str, Any]:
         },
     }
     return report
+
+
+def _model_section(store: RunStore, run) -> dict[str, Any]:
+    ext = store.extraction(run.run_id)
+    if ext:
+        return {"id": ext.model_id, "version": ext.model_version, "mode": ext.mode, "runtime": ext.runtime,
+                "prompt_version": ext.prompt_version}
+    return {"id": run.model_id, "version": run.model_version, "mode": None, "runtime": None,
+            "prompt_version": run.prompt_version}
+
+
+def _ocr_section(store: RunStore, run_id: str) -> dict[str, Any] | None:
+    prep = store.preparation(run_id)
+    return {"engine": prep.ocr_engine, "version": prep.ocr_version, "settings": prep.settings} if prep else None
 
 
 # ---- export gate and writing ----------------------------------------------------------
@@ -224,7 +239,11 @@ def render_html(report: dict[str, Any]) -> str:
         ("Class / variance", f"{_e(run['driver_class'])} / {'declared' if run['medical_variance'] else 'none'}"),
         ("Evaluation date", _e(run["evaluation_date"])),
         ("Rule set", f"{_e(rs['id'])} v{_e(rs['version'])} <span class=\"mono muted\">{_e(rs['sha256'][:12])}</span>"),
-        ("Model / prompt", f"{_e(model['id'] or 'n/a')} {_e(model['version'] or '')} / {_e(model['prompt_version'] or 'n/a')}"),
+        ("Model / prompt", (f"{_e(model['id'])} <span class=\"mono muted\">{_e(str(model['version'])[:19])}</span>"
+                            f" ({_e(model['mode'])}{', ' + _e(model['runtime']) if model['runtime'] else ''})"
+                            f" / prompt {_e(model['prompt_version'])}") if model["id"] else "n/a (no model used)"),
+        ("OCR", f"{_e(run['ocr']['version'])} (page usable at ≥ {run['ocr']['settings']['min_words']} words, "
+                f"confidence ≥ {run['ocr']['settings']['min_confidence']:g})" if run["ocr"] else "n/a"),
         ("Run / round", f"<span class=\"mono\">{_e(run['run_id'])}</span> / {run['evaluation_round']}"),
     ]) + "</table>")
 

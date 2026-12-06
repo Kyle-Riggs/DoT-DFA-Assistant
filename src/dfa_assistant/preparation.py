@@ -73,6 +73,16 @@ def load_pinned_rule_set(store: RunStore, run_id: str) -> dict[str, Any]:
     return rule_set
 
 
+def page_png(path: Path, page: int) -> bytes:
+    """Render one page (1-based) of a registered image file as PNG bytes, in memory only."""
+    import io
+    with Image.open(path) as img:
+        img.seek(page - 1)
+        buf = io.BytesIO()
+        img.convert("RGB").save(buf, "PNG")
+    return buf.getvalue()
+
+
 NO_USABLE_TEXT = "no_usable_text"
 OCR_FAILED = "ocr_failed"
 

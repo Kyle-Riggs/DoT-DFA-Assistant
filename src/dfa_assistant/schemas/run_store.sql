@@ -51,6 +51,17 @@ CREATE TABLE pages (
     PRIMARY KEY (doc_id, page)
 );
 
+-- Which model produced the run's candidate values, how, and with which prompt (FR-07, NFR-13).
+CREATE TABLE extractions (
+    run_id          TEXT PRIMARY KEY REFERENCES runs(run_id),
+    model_id        TEXT NOT NULL,
+    model_version   TEXT NOT NULL,
+    mode            TEXT NOT NULL CHECK (mode IN ('live', 'recording', 'replay')),
+    runtime         TEXT,
+    prompt_version  TEXT NOT NULL,
+    extracted_at    TEXT NOT NULL
+);
+
 -- The run's state is the latest row here; history is never rewritten.
 CREATE TABLE run_state_log (
     seq          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -158,6 +169,7 @@ CREATE TRIGGER no_delete_runs BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT, 'a
 CREATE TRIGGER no_delete_pins BEFORE DELETE ON rule_set_pins BEGIN SELECT RAISE(ABORT, 'append-only: rule_set_pins'); END;
 CREATE TRIGGER no_delete_preparations BEFORE DELETE ON preparations BEGIN SELECT RAISE(ABORT, 'append-only: preparations'); END;
 CREATE TRIGGER no_delete_pages BEFORE DELETE ON pages BEGIN SELECT RAISE(ABORT, 'append-only: pages'); END;
+CREATE TRIGGER no_delete_extractions BEFORE DELETE ON extractions BEGIN SELECT RAISE(ABORT, 'append-only: extractions'); END;
 CREATE TRIGGER no_delete_state BEFORE DELETE ON run_state_log BEGIN SELECT RAISE(ABORT, 'append-only: run_state_log'); END;
 CREATE TRIGGER no_delete_documents BEFORE DELETE ON documents BEGIN SELECT RAISE(ABORT, 'append-only: documents'); END;
 CREATE TRIGGER no_delete_values BEFORE DELETE ON candidate_values BEGIN SELECT RAISE(ABORT, 'append-only: candidate_values'); END;
@@ -172,6 +184,7 @@ CREATE TRIGGER no_update_runs BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'i
 CREATE TRIGGER no_update_pins BEFORE UPDATE ON rule_set_pins BEGIN SELECT RAISE(ABORT, 'immutable: rule_set_pins'); END;
 CREATE TRIGGER no_update_preparations BEFORE UPDATE ON preparations BEGIN SELECT RAISE(ABORT, 'immutable: preparations'); END;
 CREATE TRIGGER no_update_pages BEFORE UPDATE ON pages BEGIN SELECT RAISE(ABORT, 'immutable: pages'); END;
+CREATE TRIGGER no_update_extractions BEFORE UPDATE ON extractions BEGIN SELECT RAISE(ABORT, 'immutable: extractions'); END;
 CREATE TRIGGER no_update_state BEFORE UPDATE ON run_state_log BEGIN SELECT RAISE(ABORT, 'immutable: run_state_log'); END;
 CREATE TRIGGER no_update_rounds BEFORE UPDATE ON evaluation_rounds BEGIN SELECT RAISE(ABORT, 'immutable: evaluation_rounds'); END;
 CREATE TRIGGER no_update_links BEFORE UPDATE ON item_links BEGIN SELECT RAISE(ABORT, 'immutable: item_links'); END;

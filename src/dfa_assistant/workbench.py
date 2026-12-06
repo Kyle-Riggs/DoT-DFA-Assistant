@@ -20,17 +20,15 @@ handle across threads.
 from __future__ import annotations
 
 import html
-import io
 import secrets
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
 
-from PIL import Image
 
 from . import review
-from .preparation import load_pinned_rule_set
+from .preparation import load_pinned_rule_set, page_png
 from .report import ExportRefused, export, export_problems
 from .states import RunState
 from .store import RunStore
@@ -132,11 +130,7 @@ class Handler(BaseHTTPRequestHandler):
         if doc is None or doc.read_state != "readable" or not page.isdigit() or not 1 <= int(page) <= (doc.page_count or 0):
             return self._send(404, b"no such page", "text/plain")
         path = Path(store.get_run(self.wb.run_id).folder_path) / doc.filename
-        with Image.open(path) as img:
-            img.seek(int(page) - 1)
-            buf = io.BytesIO()
-            img.convert("RGB").save(buf, "PNG")
-        self._send(200, buf.getvalue(), "image/png")
+        self._send(200, page_png(path, int(page)), "image/png")
 
     # ---- POST --------------------------------------------------------------------
 

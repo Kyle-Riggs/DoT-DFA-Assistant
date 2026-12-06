@@ -139,6 +139,16 @@ class PreparationRecord:
 
 
 @dataclass(frozen=True)
+class ExtractionRecord:
+    model_id: str
+    model_version: str
+    mode: str
+    runtime: str | None
+    prompt_version: str
+    extracted_at: str
+
+
+@dataclass(frozen=True)
 class ReviewAction:
     """One entry of the append-only review log (A2 7.3, NFR-06)."""
     item_kind: str  # value | finding
@@ -312,6 +322,32 @@ class RunStore:
             "JOIN documents d ON d.doc_id = p.doc_id WHERE d.run_id = ? ORDER BY p.doc_id, p.page", (run_id,)).fetchall()
         return [PageRecord(r["doc_id"], r["page"], r["words"], r["good_words"], r["mean_conf"], bool(r["usable"]),
                            r["error"]) for r in rows]
+
+    # ---- extraction ---------------------------------------------------------------
+
+    def record_extraction(self, run_id: str, *, model_id: str, model_version: str, mode: str, runtime: str | None,
+                          prompt_version: str, values: list[ValueRecord], unresolved: list[UnresolvedEntry]) -> None:
+        """Store all candidates and unresolved entries and enter Values in review: one transaction."""
+        check_forward(self.current_state(run_id), RunState.VALUES_IN_REVIEW)
+        at = self._clock()
+        c = self.conn
+        with c:
+            c.execute("INSERT INTO extractions VALUES (?,?,?,?,?,?,?)",
+                      (run_id, model_id, model_version, mode, runtime, prompt_version, at))
+            c.executemany("INSERT INTO candidate_values VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                          [(v.value_id, run_id, v.doc_id, v.page, v.field, v.value, v.origin, v.model_id, v.status,
+                            v.flags, v.round, v.replaces) for v in values])
+            c.executemany("INSERT INTO unresolved_entries VALUES (?,?,?,?,?,?)",
+                          [(e.entry_id, run_id, e.doc_id, e.reason, e.affected_item, e.detail) for e in unresolved])
+            c.execute("INSERT INTO run_state_log (run_id, state, halt_reason, detail, at) VALUES (?,?,?,?,?)",
+                      (run_id, RunState.VALUES_IN_REVIEW.value, None,
+                       f"{len(values)} candidate value(s), {len(unresolved)} unresolved ({mode} {model_id})", at))
+
+    def extraction(self, run_id: str) -> ExtractionRecord | None:
+        self.get_run(run_id)
+        row = self.conn.execute("SELECT model_id, model_version, mode, runtime, prompt_version, extracted_at "
+                                "FROM extractions WHERE run_id = ?", (run_id,)).fetchone()
+        return ExtractionRecord(**dict(row)) if row else None
 
     # ---- values ---------------------------------------------------------------
 
