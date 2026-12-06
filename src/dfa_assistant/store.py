@@ -101,6 +101,16 @@ class FindingRecord:
 
 
 @dataclass(frozen=True)
+class UnresolvedEntry:
+    """Something the system could not substantiate (A2 7.3); reported in the unresolved set."""
+    entry_id: str
+    doc_id: str | None
+    reason: str  # unclassified | extraction_failed | schema_failure | no_page_reference | value_rejected
+    affected_item: str | None = None
+    detail: str | None = None
+
+
+@dataclass(frozen=True)
 class ItemLink:
     rule_id: str
     doc_id: str
@@ -234,6 +244,31 @@ class RunStore:
             "SELECT value_id, doc_id, page, field, value, origin, model_id, status, flags, round, replaces "
             "FROM candidate_values WHERE run_id = ? ORDER BY value_id", (run_id,)).fetchall()
         return [ValueRecord(**dict(r)) for r in rows]
+
+    # ---- unresolved entries -------------------------------------------------------
+
+    def add_unresolved(self, run_id: str, entries: list[UnresolvedEntry]) -> None:
+        self.get_run(run_id)
+        with self.conn:
+            self.conn.executemany("INSERT INTO unresolved_entries VALUES (?,?,?,?,?,?)",
+                                  [(e.entry_id, run_id, e.doc_id, e.reason, e.affected_item, e.detail) for e in entries])
+
+    def unresolved(self, run_id: str) -> list[UnresolvedEntry]:
+        self.get_run(run_id)
+        rows = self.conn.execute("SELECT entry_id, doc_id, reason, affected_item, detail FROM unresolved_entries "
+                                 "WHERE run_id = ? ORDER BY entry_id", (run_id,)).fetchall()
+        return [UnresolvedEntry(**dict(r)) for r in rows]
+
+    # ---- review actions ------------------------------------------------------------
+
+    def review_action_counts(self, run_id: str) -> dict[str, dict[str, int]]:
+        """Counts of accept / correct / reject actions, per item kind (value, finding)."""
+        self.get_run(run_id)
+        counts = {kind: {"accept": 0, "correct": 0, "reject": 0} for kind in ("value", "finding")}
+        for r in self.conn.execute("SELECT item_kind, action, COUNT(*) FROM review_actions WHERE run_id = ? "
+                                   "GROUP BY item_kind, action", (run_id,)):
+            counts[r[0]][r[1]] = r[2]
+        return counts
 
     # ---- links -----------------------------------------------------------------
 

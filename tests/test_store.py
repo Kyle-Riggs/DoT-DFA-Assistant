@@ -254,3 +254,25 @@ def test_links_round_trip_and_one_link_per_document(store):
     assert [(l.rule_id, l.doc_id) for l in store.links(run_id)] == [("RS-03", "d01")]
     with pytest.raises(sqlite3.IntegrityError):
         store.add_link(run_id, rule_id="RS-01", doc_id="d01", reviewer="kr")
+
+
+def test_unresolved_entries_round_trip(store):
+    from dfa_assistant.store import UnresolvedEntry
+    run_id = new_run(store)
+    store.add_documents(run_id, [_doc("d01", "a.png")])
+    e = UnresolvedEntry("u1", "d01", "extraction_failed", None, "model timed out twice")
+    store.add_unresolved(run_id, [e])
+    assert store.unresolved(run_id) == [e]
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_unresolved(run_id, [UnresolvedEntry("u2", "d01", "made_up_reason")])
+
+
+def test_review_action_counts(store):
+    run_id = new_run(store)
+    insert = "INSERT INTO review_actions (run_id, item_kind, item_id, action, reason, reviewer, at) VALUES (?,?,?,?,?,'kr','t')"
+    with store.conn:
+        store.conn.execute(insert, (run_id, "value", "v1", "accept", None))
+        store.conn.execute(insert, (run_id, "value", "v2", "reject", "illegible date"))
+        store.conn.execute(insert, (run_id, "finding", "f1", "accept", None))
+    assert store.review_action_counts(run_id) == {
+        "value": {"accept": 1, "correct": 0, "reject": 1}, "finding": {"accept": 1, "correct": 0, "reject": 0}}

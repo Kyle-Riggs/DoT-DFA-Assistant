@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import yaml
 
-from dfa_assistant.intake import RequestError, RunRequest, register, sha256_of
+from dfa_assistant.intake import RequestError, RunRequest, register, sha256_of, verify_sources
 from dfa_assistant.states import RunState
 from dfa_assistant.store import RunStore
 
@@ -140,3 +140,16 @@ def test_every_problem_is_reported_at_once(store, tmp_path):
         register(store, request(tmp_path / "nope", driver_class=None, evaluation_date="2030-01-01"), today=TODAY)
     msg = str(info.value)
     assert "not a readable directory" in msg and "driver class is missing" in msg and "in the future" in msg
+
+
+def test_verify_sources_reports_changed_removed_and_added_files(store, tmp_path):
+    folder = tmp_path / "drv"
+    folder.mkdir()
+    for n in ("a.png", "b.png", "c.png"):
+        _png(folder / n)
+    run_id = register(store, request(folder), today=TODAY)
+    assert verify_sources(store, run_id) == []
+    (folder / "a.png").write_bytes(b"tampered")
+    (folder / "b.png").rename(folder / "b-renamed.png")
+    assert verify_sources(store, run_id) == [
+        "a.png: changed since intake", "b.png: removed since intake", "b-renamed.png: added since intake"]

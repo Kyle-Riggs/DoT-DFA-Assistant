@@ -151,3 +151,22 @@ def register(store: RunStore, req: RunRequest, *, today: date | None = None) -> 
     store.add_documents(run_id, docs)
     store.advance(run_id, RunState.REGISTERED, detail=f"{len(docs)} files registered")
     return run_id
+
+
+def verify_sources(store: RunStore, run_id: str) -> list[str]:
+    """Re-check the driver folder against registration. Return every difference; empty means unchanged.
+
+    Used before export (A2 7.7): a changed, removed, or added file makes the run stale.
+    """
+    folder = Path(store.get_run(run_id).folder_path)
+    registered = {d.filename: d for d in store.documents(run_id)}
+    on_disk = {p.relative_to(folder).as_posix(): p for p in list_files(folder)} if folder.is_dir() else {}
+    problems = []
+    for name, doc in sorted(registered.items()):
+        path = on_disk.get(name)
+        if path is None:
+            problems.append(f"{name}: removed since intake")
+        elif sha256_of(path) != doc.sha256:
+            problems.append(f"{name}: changed since intake")
+    problems += [f"{name}: added since intake" for name in sorted(set(on_disk) - set(registered))]
+    return problems
