@@ -130,6 +130,19 @@ class RecordingClient:
         self._info = ModelInfo(live.model_id, live.model_version, "recording", live.runtime_version)
         return self._info
 
+    def preload(self, path: str | Path) -> int:
+        """Keep answers already recorded in ``path`` by the same model version and prompt; return how many."""
+        path = Path(path)
+        if not path.is_file():
+            return 0
+        info = self._info or self.info()
+        old = json.loads(path.read_text(encoding="utf-8"))
+        if (old.get("model_id"), old.get("model_version"), old.get("prompt_version")) != (
+                info.model_id, info.model_version, PROMPT_VERSION):
+            return 0
+        self.responses.update(old.get("responses", {}))
+        return len(old.get("responses", {}))
+
     def generate(self, key: str, prompt: str, images: list[bytes], schema: dict[str, Any]) -> str:
         if key not in self.responses:  # identical files share one answer
             self.responses[key] = self.inner.generate(key, prompt, images, schema)

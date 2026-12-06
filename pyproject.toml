@@ -16,6 +16,9 @@ dependencies = [
     "Pillow>=10.1",
 ]
 
+[project.scripts]
+dfa = "dfa_assistant.cli:main"
+
 [project.optional-dependencies]
 dev = ["pytest>=8.0"]
 
