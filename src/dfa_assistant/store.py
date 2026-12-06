@@ -38,12 +38,31 @@ class RunRecord:
     medical_variance: bool
     evaluation_date: str
     folder_path: str
-    rule_set_id: str
-    rule_set_version: str
+    rule_set_path: str
     model_id: str | None
     model_version: str | None
     prompt_version: str | None
     created_at: str
+
+
+@dataclass(frozen=True)
+class RuleSetPin:
+    rule_set_id: str
+    rule_set_version: str
+    rule_set_sha256: str
+    pinned_at: str
+
+
+@dataclass(frozen=True)
+class DocumentRecord:
+    doc_id: str
+    filename: str
+    file_type: str
+    size_bytes: int
+    sha256: str
+    read_state: str  # readable | unreadable
+    read_reason: str | None
+    page_count: int | None
 
 
 @dataclass(frozen=True)
@@ -86,16 +105,16 @@ class RunStore:
     # ---- runs -------------------------------------------------------------
 
     def create_run(self, *, driver_ref: str, driver_class: str, medical_variance: bool,
-                   evaluation_date: str, folder_path: str, rule_set_id: str, rule_set_version: str,
+                   evaluation_date: str, folder_path: str, rule_set_path: str,
                    model_id: str | None = None, model_version: str | None = None,
                    prompt_version: str | None = None) -> str:
         """Insert a run record. The run has no state until registration completes."""
         run_id = self._new_id()
         with self.conn:
             self.conn.execute(
-                "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                "INSERT INTO runs VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                 (run_id, driver_ref, driver_class, int(medical_variance), evaluation_date, folder_path,
-                 rule_set_id, rule_set_version, model_id, model_version, prompt_version, self._clock()),
+                 rule_set_path, model_id, model_version, prompt_version, self._clock()),
             )
         return run_id
 
@@ -106,6 +125,45 @@ class RunStore:
         data = dict(row)
         data["medical_variance"] = bool(data["medical_variance"])
         return RunRecord(**data)
+
+    # ---- rule-set pin --------------------------------------------------------
+
+    def pin_rule_set(self, run_id: str, *, rule_set_id: str, rule_set_version: str, rule_set_sha256: str) -> None:
+        """Record the validated rule set this run uses. A run is pinned once (PR-03)."""
+        self.get_run(run_id)
+        try:
+            with self.conn:
+                self.conn.execute("INSERT INTO rule_set_pins VALUES (?,?,?,?,?)",
+                                  (run_id, rule_set_id, rule_set_version, rule_set_sha256, self._clock()))
+        except sqlite3.IntegrityError as exc:
+            raise StoreError(f"run {run_id} already has a pinned rule set") from exc
+
+    def rule_set_pin(self, run_id: str) -> RuleSetPin | None:
+        self.get_run(run_id)
+        row = self.conn.execute(
+            "SELECT rule_set_id, rule_set_version, rule_set_sha256, pinned_at FROM rule_set_pins WHERE run_id = ?",
+            (run_id,)).fetchone()
+        return RuleSetPin(**dict(row)) if row else None
+
+    # ---- documents ----------------------------------------------------------
+
+    def add_documents(self, run_id: str, docs: list[DocumentRecord]) -> None:
+        """Insert a run's document records in one transaction: all or none."""
+        self.get_run(run_id)
+        at = self._clock()
+        with self.conn:
+            self.conn.executemany(
+                "INSERT INTO documents VALUES (?,?,?,?,?,?,?,?,?,?)",
+                [(d.doc_id, run_id, d.filename, d.file_type, d.size_bytes, d.sha256, d.read_state,
+                  d.read_reason, d.page_count, at) for d in docs],
+            )
+
+    def documents(self, run_id: str) -> list[DocumentRecord]:
+        self.get_run(run_id)
+        rows = self.conn.execute(
+            "SELECT doc_id, filename, file_type, size_bytes, sha256, read_state, read_reason, page_count "
+            "FROM documents WHERE run_id = ? ORDER BY doc_id", (run_id,)).fetchall()
+        return [DocumentRecord(**dict(r)) for r in rows]
 
     # ---- state ------------------------------------------------------------
 

@@ -12,12 +12,21 @@ CREATE TABLE runs (
     medical_variance  INTEGER NOT NULL CHECK (medical_variance IN (0, 1)),
     evaluation_date   TEXT NOT NULL,
     folder_path       TEXT NOT NULL,
-    rule_set_id       TEXT NOT NULL,
-    rule_set_version  TEXT NOT NULL,
+    rule_set_path     TEXT NOT NULL,
     model_id          TEXT,
     model_version     TEXT,
     prompt_version    TEXT,
     created_at        TEXT NOT NULL
+);
+
+-- The rule set is pinned once, at Preparation, after it validates (PR-03).
+-- The sha256 lets a later step detect a rule-set file edited mid-run.
+CREATE TABLE rule_set_pins (
+    run_id            TEXT PRIMARY KEY REFERENCES runs(run_id),
+    rule_set_id       TEXT NOT NULL,
+    rule_set_version  TEXT NOT NULL,
+    rule_set_sha256   TEXT NOT NULL,
+    pinned_at         TEXT NOT NULL
 );
 
 -- The run's state is the latest row here; history is never rewritten.
@@ -100,6 +109,7 @@ CREATE TABLE review_actions (
 
 -- Nothing is deleted during a run's life.
 CREATE TRIGGER no_delete_runs BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT, 'append-only: runs'); END;
+CREATE TRIGGER no_delete_pins BEFORE DELETE ON rule_set_pins BEGIN SELECT RAISE(ABORT, 'append-only: rule_set_pins'); END;
 CREATE TRIGGER no_delete_state BEFORE DELETE ON run_state_log BEGIN SELECT RAISE(ABORT, 'append-only: run_state_log'); END;
 CREATE TRIGGER no_delete_documents BEFORE DELETE ON documents BEGIN SELECT RAISE(ABORT, 'append-only: documents'); END;
 CREATE TRIGGER no_delete_values BEFORE DELETE ON candidate_values BEGIN SELECT RAISE(ABORT, 'append-only: candidate_values'); END;
@@ -109,6 +119,7 @@ CREATE TRIGGER no_delete_actions BEFORE DELETE ON review_actions BEGIN SELECT RA
 
 -- Records that are never changed.
 CREATE TRIGGER no_update_runs BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'immutable: runs'); END;
+CREATE TRIGGER no_update_pins BEFORE UPDATE ON rule_set_pins BEGIN SELECT RAISE(ABORT, 'immutable: rule_set_pins'); END;
 CREATE TRIGGER no_update_state BEFORE UPDATE ON run_state_log BEGIN SELECT RAISE(ABORT, 'immutable: run_state_log'); END;
 CREATE TRIGGER no_update_documents BEFORE UPDATE ON documents BEGIN SELECT RAISE(ABORT, 'immutable: documents'); END;
 CREATE TRIGGER no_update_unresolved BEFORE UPDATE ON unresolved_entries BEGIN SELECT RAISE(ABORT, 'immutable: unresolved_entries'); END;

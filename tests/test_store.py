@@ -4,7 +4,7 @@ from itertools import count
 import pytest
 
 from dfa_assistant.states import HaltReason, RunState, TransitionError
-from dfa_assistant.store import RunStore, StoreError
+from dfa_assistant.store import DocumentRecord, RunStore, StoreError
 
 S = RunState
 
@@ -23,7 +23,7 @@ def store(tmp_path):
 def new_run(store, **over):
     args = dict(driver_ref="drv-001", driver_class="cdl", medical_variance=False,
                 evaluation_date="2026-06-15", folder_path="fixtures/drv-001",
-                rule_set_id="cfr49-391.51-interstate-property", rule_set_version="1")
+                rule_set_path="rulesets/v1.yaml")
     args.update(over)
     return store.create_run(**args)
 
@@ -165,3 +165,31 @@ def test_correct_and_reject_actions_require_a_reason(store):
         with pytest.raises(sqlite3.IntegrityError):
             with store.conn:
                 store.conn.execute(insert, (run_id, action, reason))
+
+
+def test_rule_set_is_pinned_once(store):
+    run_id = new_run(store)
+    assert store.rule_set_pin(run_id) is None
+    store.pin_rule_set(run_id, rule_set_id="cfr49", rule_set_version="1", rule_set_sha256="ab" * 32)
+    pin = store.rule_set_pin(run_id)
+    assert (pin.rule_set_id, pin.rule_set_version) == ("cfr49", "1")
+    with pytest.raises(StoreError, match="already has a pinned rule set"):
+        store.pin_rule_set(run_id, rule_set_id="cfr49", rule_set_version="2", rule_set_sha256="cd" * 32)
+
+
+def _doc(doc_id, filename, read_state="readable", reason=None):
+    return DocumentRecord(doc_id, filename, "png", 10, "00" * 32, read_state, reason, 1 if read_state == "readable" else None)
+
+
+def test_documents_round_trip_in_id_order(store):
+    run_id = new_run(store)
+    store.add_documents(run_id, [_doc("d02", "b.png", "unreadable", "zero_byte"), _doc("d01", "a.png")])
+    assert [d.doc_id for d in store.documents(run_id)] == ["d01", "d02"]
+    assert store.documents(run_id)[1].read_reason == "zero_byte"
+
+
+def test_document_batch_is_all_or_nothing(store):
+    run_id = new_run(store)
+    with pytest.raises(sqlite3.IntegrityError):
+        store.add_documents(run_id, [_doc("d01", "a.png"), _doc("d02", "a.png")])  # duplicate filename
+    assert store.documents(run_id) == []
