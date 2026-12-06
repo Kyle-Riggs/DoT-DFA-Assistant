@@ -10,6 +10,7 @@ import yaml
 
 from dfa_assistant.evaluation_run import evaluate_run
 from dfa_assistant.intake import RunRequest, register
+from dfa_assistant.review import accept_finding, finish_review, reject_finding
 from dfa_assistant.report import ExportRefused, _inside, compose, export, render_html
 from dfa_assistant.states import HaltReason, RunState, TransitionError
 from dfa_assistant.store import RunStore
@@ -47,16 +48,13 @@ def evaluated(store, fx, folder=None):
 
 
 def scripted_review(store, run_id, reject=()):
-    """Stand-in for the Review Workbench: accept every live finding except those named, which are rejected."""
-    with store.conn:
-        for f in store.findings(run_id):
-            action = "reject" if f.rule_id in reject else "accept"
-            store.conn.execute("UPDATE findings SET status = ? WHERE finding_id = ?",
-                               ("rejected" if action == "reject" else "accepted", f.finding_id))
-            store.conn.execute("INSERT INTO review_actions (run_id, item_kind, item_id, action, reason, reviewer, at) "
-                               "VALUES (?, 'finding', ?, ?, ?, 'test', 't')",
-                               (run_id, f.finding_id, action, "scripted rejection" if action == "reject" else None))
-    store.advance(run_id, RunState.REVIEWED)
+    """A scripted review session through the review service: accept every live finding except those named."""
+    for f in store.findings(run_id):
+        if f.rule_id in reject:
+            reject_finding(store, run_id, f.finding_id, reason="scripted rejection", reviewer="test")
+        else:
+            accept_finding(store, run_id, f.finding_id, reviewer="test")
+    finish_review(store, run_id)
 
 
 # ---- export gate (CP5) ---------------------------------------------------------------
