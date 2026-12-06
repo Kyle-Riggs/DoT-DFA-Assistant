@@ -301,3 +301,27 @@ def test_commit_review_refuses_unknown_items(store):
         store.commit_review(run_id, ReviewChange(value_status=("nope", "accepted")))
     with pytest.raises(StoreError, match="no finding"):
         store.commit_review(run_id, ReviewChange(finding_update=("nope", "accepted", None, None)))
+
+
+def test_record_preparation_is_atomic_and_needs_a_pin(store):
+    from dfa_assistant.store import PageRecord
+    run_id = new_run(store)
+    store.add_documents(run_id, [_doc("d01", "a.png"), _doc("d02", "b.png")])
+    store.advance(run_id, S.REGISTERED)
+    pages = [PageRecord("d01", 1, 40, 38, 91.5, True), PageRecord("d02", 1, 0, 0, None, False)]
+    with pytest.raises(StoreError, match="pinned rule set"):
+        store.record_preparation(run_id, ocr_engine="tesseract", ocr_version="5", settings={}, pages=pages,
+                                 unreadable={"d02": "no_usable_text"})
+    store.pin_rule_set(run_id, rule_set_id="r", rule_set_version="1", rule_set_sha256="0" * 64)
+    # a duplicate page aborts everything: no preparation row, no downgrade, no state change
+    with pytest.raises(sqlite3.IntegrityError):
+        store.record_preparation(run_id, ocr_engine="tesseract", ocr_version="5", settings={},
+                                 pages=pages + [pages[0]], unreadable={"d02": "no_usable_text"})
+    assert store.preparation(run_id) is None and store.documents(run_id)[1].read_state == "readable"
+    assert store.current_state(run_id) is S.REGISTERED
+    store.record_preparation(run_id, ocr_engine="tesseract", ocr_version="5.3.4", settings={"min_words": 5},
+                             pages=pages, unreadable={"d02": "no_usable_text"})
+    assert store.current_state(run_id) is S.PREPARED
+    assert store.preparation(run_id).settings == {"min_words": 5}
+    assert store.pages(run_id) == pages
+    assert (store.documents(run_id)[1].read_state, store.documents(run_id)[1].read_reason) == ("unreadable", "no_usable_text")

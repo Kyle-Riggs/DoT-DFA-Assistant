@@ -120,6 +120,25 @@ class ItemLink:
 
 
 @dataclass(frozen=True)
+class PageRecord:
+    doc_id: str
+    page: int
+    words: int
+    good_words: int
+    mean_conf: float | None
+    usable: bool
+    error: str | None = None
+
+
+@dataclass(frozen=True)
+class PreparationRecord:
+    ocr_engine: str
+    ocr_version: str
+    settings: dict
+    prepared_at: str
+
+
+@dataclass(frozen=True)
 class ReviewAction:
     """One entry of the append-only review log (A2 7.3, NFR-06)."""
     item_kind: str  # value | finding
@@ -252,6 +271,47 @@ class RunStore:
                 (reason, doc_id))
         if cur.rowcount != 1:
             raise StoreError(f"no document {doc_id}")
+
+    # ---- preparation ------------------------------------------------------------
+
+    def record_preparation(self, run_id: str, *, ocr_engine: str, ocr_version: str, settings: dict,
+                           pages: list[PageRecord], unreadable: dict[str, str]) -> None:
+        """Store page anchors, downgrade documents with no usable text, and enter Prepared: one transaction."""
+        check_forward(self.current_state(run_id), RunState.PREPARED)
+        if self.rule_set_pin(run_id) is None:
+            raise StoreError(f"run {run_id} cannot be prepared without a pinned rule set")
+        at = self._clock()
+        c = self.conn
+        with c:
+            c.execute("INSERT INTO preparations VALUES (?,?,?,?,?)",
+                      (run_id, ocr_engine, ocr_version, json.dumps(settings, sort_keys=True), at))
+            c.executemany("INSERT INTO pages VALUES (?,?,?,?,?,?,?)",
+                          [(p.doc_id, p.page, p.words, p.good_words, p.mean_conf, int(p.usable), p.error)
+                           for p in pages])
+            for doc_id, reason in sorted(unreadable.items()):
+                c.execute("UPDATE documents SET read_state = 'unreadable', read_reason = ?, page_count = NULL "
+                          "WHERE doc_id = ? AND run_id = ?", (reason, doc_id, run_id))
+            c.execute("INSERT INTO run_state_log (run_id, state, halt_reason, detail, at) VALUES (?,?,?,?,?)",
+                      (run_id, RunState.PREPARED.value, None,
+                       f"{len(pages)} page(s) anchored; {len(unreadable)} document(s) without usable text", at))
+
+    def preparation(self, run_id: str) -> PreparationRecord | None:
+        self.get_run(run_id)
+        row = self.conn.execute("SELECT ocr_engine, ocr_version, settings, prepared_at FROM preparations "
+                                "WHERE run_id = ?", (run_id,)).fetchone()
+        if row is None:
+            return None
+        d = dict(row)
+        d["settings"] = json.loads(d["settings"])
+        return PreparationRecord(**d)
+
+    def pages(self, run_id: str) -> list[PageRecord]:
+        self.get_run(run_id)
+        rows = self.conn.execute(
+            "SELECT p.doc_id, p.page, p.words, p.good_words, p.mean_conf, p.usable, p.error FROM pages p "
+            "JOIN documents d ON d.doc_id = p.doc_id WHERE d.run_id = ? ORDER BY p.doc_id, p.page", (run_id,)).fetchall()
+        return [PageRecord(r["doc_id"], r["page"], r["words"], r["good_words"], r["mean_conf"], bool(r["usable"]),
+                           r["error"]) for r in rows]
 
     # ---- values ---------------------------------------------------------------
 

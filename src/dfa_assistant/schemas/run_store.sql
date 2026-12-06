@@ -29,6 +29,28 @@ CREATE TABLE rule_set_pins (
     pinned_at         TEXT NOT NULL
 );
 
+-- How the run was prepared: which OCR engine and version, with which settings (A2 7.9).
+CREATE TABLE preparations (
+    run_id        TEXT PRIMARY KEY REFERENCES runs(run_id),
+    ocr_engine    TEXT NOT NULL,
+    ocr_version   TEXT NOT NULL,
+    settings      TEXT NOT NULL,
+    prepared_at   TEXT NOT NULL
+);
+
+-- Page anchors: one row per page of each readable document. Only OCR statistics
+-- are kept, never the recognised text (NFR-02: no copy of personal data).
+CREATE TABLE pages (
+    doc_id      TEXT NOT NULL REFERENCES documents(doc_id),
+    page        INTEGER NOT NULL,
+    words       INTEGER NOT NULL,
+    good_words  INTEGER NOT NULL,
+    mean_conf   REAL,
+    usable      INTEGER NOT NULL CHECK (usable IN (0, 1)),
+    error       TEXT,
+    PRIMARY KEY (doc_id, page)
+);
+
 -- The run's state is the latest row here; history is never rewritten.
 CREATE TABLE run_state_log (
     seq          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -134,6 +156,8 @@ CREATE TABLE review_actions (
 -- Nothing is deleted during a run's life.
 CREATE TRIGGER no_delete_runs BEFORE DELETE ON runs BEGIN SELECT RAISE(ABORT, 'append-only: runs'); END;
 CREATE TRIGGER no_delete_pins BEFORE DELETE ON rule_set_pins BEGIN SELECT RAISE(ABORT, 'append-only: rule_set_pins'); END;
+CREATE TRIGGER no_delete_preparations BEFORE DELETE ON preparations BEGIN SELECT RAISE(ABORT, 'append-only: preparations'); END;
+CREATE TRIGGER no_delete_pages BEFORE DELETE ON pages BEGIN SELECT RAISE(ABORT, 'append-only: pages'); END;
 CREATE TRIGGER no_delete_state BEFORE DELETE ON run_state_log BEGIN SELECT RAISE(ABORT, 'append-only: run_state_log'); END;
 CREATE TRIGGER no_delete_documents BEFORE DELETE ON documents BEGIN SELECT RAISE(ABORT, 'append-only: documents'); END;
 CREATE TRIGGER no_delete_values BEFORE DELETE ON candidate_values BEGIN SELECT RAISE(ABORT, 'append-only: candidate_values'); END;
@@ -146,6 +170,8 @@ CREATE TRIGGER no_delete_actions BEFORE DELETE ON review_actions BEGIN SELECT RA
 -- Records that are never changed.
 CREATE TRIGGER no_update_runs BEFORE UPDATE ON runs BEGIN SELECT RAISE(ABORT, 'immutable: runs'); END;
 CREATE TRIGGER no_update_pins BEFORE UPDATE ON rule_set_pins BEGIN SELECT RAISE(ABORT, 'immutable: rule_set_pins'); END;
+CREATE TRIGGER no_update_preparations BEFORE UPDATE ON preparations BEGIN SELECT RAISE(ABORT, 'immutable: preparations'); END;
+CREATE TRIGGER no_update_pages BEFORE UPDATE ON pages BEGIN SELECT RAISE(ABORT, 'immutable: pages'); END;
 CREATE TRIGGER no_update_state BEFORE UPDATE ON run_state_log BEGIN SELECT RAISE(ABORT, 'immutable: run_state_log'); END;
 CREATE TRIGGER no_update_rounds BEFORE UPDATE ON evaluation_rounds BEGIN SELECT RAISE(ABORT, 'immutable: evaluation_rounds'); END;
 CREATE TRIGGER no_update_links BEFORE UPDATE ON item_links BEGIN SELECT RAISE(ABORT, 'immutable: item_links'); END;
