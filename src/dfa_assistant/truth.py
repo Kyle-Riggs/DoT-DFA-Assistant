@@ -6,8 +6,10 @@ those steps exist. It reads a fixture's entry in fixtures/manifest.yaml and:
 
   * marks each *illegible* file unreadable ("no_usable_text"), as OCR would;
   * pins the run's rule set and moves the run to Prepared;
-  * stores every true document type and date as an *accepted* value with
-    origin "reviewer" and flag "ground_truth", on page 1 (fixtures are single-page);
+  * stores every true document type and date on page 1 (fixtures are single-page),
+    flagged "ground_truth": by default as *accepted* values (origin "reviewer"),
+    or, with ``as_candidates=True``, as *candidate* values (origin "model", model
+    id "ground-truth-harness") so the review flow can be exercised;
   * moves the run to Values in review.
 
 Values it writes are labelled, so they can never be mistaken for model output.
@@ -22,9 +24,10 @@ from .states import RunState
 from .store import RunStore, ValueRecord
 
 GROUND_TRUTH_FLAG = "ground_truth"
+HARNESS_MODEL_ID = "ground-truth-harness"
 
 
-def load_ground_truth(store: RunStore, run_id: str, fixture: dict[str, Any]) -> None:
+def load_ground_truth(store: RunStore, run_id: str, fixture: dict[str, Any], *, as_candidates: bool = False) -> None:
     docs = {d.filename: d for d in store.documents(run_id)}
     for entry in fixture["documents"]:
         if entry["read_state"] == "illegible":
@@ -39,7 +42,12 @@ def load_ground_truth(store: RunStore, run_id: str, fixture: dict[str, Any]) -> 
         doc_id = docs[entry["file"]].doc_id
         fields = [("document_type", entry["type"])] + [(k, v.isoformat()) for k, v in sorted(entry["dates"].items())]
         for n, (field, value) in enumerate(fields):
-            values.append(ValueRecord(f"{doc_id}-v{n:02d}", doc_id, 1, field, value, "reviewer", None,
-                                      "accepted", GROUND_TRUTH_FLAG, 0))
+            if as_candidates:
+                values.append(ValueRecord(f"{doc_id}-v{n:02d}", doc_id, 1, field, value, "model", HARNESS_MODEL_ID,
+                                          "candidate", GROUND_TRUTH_FLAG, 0))
+            else:
+                values.append(ValueRecord(f"{doc_id}-v{n:02d}", doc_id, 1, field, value, "reviewer", None,
+                                          "accepted", GROUND_TRUTH_FLAG, 0))
     store.add_values(run_id, values)
-    store.advance(run_id, RunState.VALUES_IN_REVIEW, detail="ground-truth harness: values accepted")
+    store.advance(run_id, RunState.VALUES_IN_REVIEW,
+                  detail=f"ground-truth harness: values loaded as {'candidates' if as_candidates else 'accepted'}")
