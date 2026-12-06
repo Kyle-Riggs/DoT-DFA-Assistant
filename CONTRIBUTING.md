@@ -19,6 +19,13 @@ pip install -e ".[dev]"
 pytest
 ```
 
+## Continuous integration
+
+Every push and pull request runs `.github/workflows/ci.yml`:
+
+- **secret-scan**: gitleaks over the full history (NFR-03). A finding fails the build; remove the secret and rotate it, because history keeps it.
+- **tests**: `pytest` on Python 3.10 and 3.12.
+
 ## Pull requests
 
 Describe what changed and why, link the requirement IDs (FR-/NFR-) affected, and note any deviation from the documented design.
