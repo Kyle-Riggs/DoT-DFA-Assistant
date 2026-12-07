@@ -2,6 +2,8 @@
 
 **Driver Qualification File Audit Assistant.** This is a local prototype for a small motor carrier. A compliance manager points it at one driver's folder of untagged scans. Every file is registered, and a local vision model proposes each document's type and governing dates. The manager checks every value against its page. A deterministic rule engine then checks the folder against 49 CFR § 391.51(b), and after the manager reviews the findings, the prototype exports a gap report.
 
+[![CI](https://github.com/Kyle-Riggs/DoT-DFA-Assistant/actions/workflows/ci.yml/badge.svg)](https://github.com/Kyle-Riggs/DoT-DFA-Assistant/actions/workflows/ci.yml)
+
 Repository: <https://github.com/Kyle-Riggs/DoT-DFA-Assistant> · Course: CEN 4010 Final Project · Author: Kyle Riggs · License: [MIT](LICENSE)
 
 ## Boundaries
@@ -71,6 +73,9 @@ tools/               generate_fixtures.py (deterministic fixture generator)
 tests/               pytest suite (one file per module)
 docs/evidence/       accuracy.md / accuracy.json (extraction accuracy, evidence E-05)
 docs/deviations.md   interpretations of, and deviations from, the Assignment 2 design
+docs/traceability.md every requirement (FR/NFR): status and the test that proves it
+docs/ai-assistance.md AI assistance log: material help, validation, revised and rejected outputs
+docs/figures/        architecture figure
 runs/, reports/      created at run time (git-ignored)
 ```
 
@@ -221,6 +226,8 @@ The test suite also covers these exception paths: an invalid request (missing cl
 
 See [Setup step 4](#step-4-run-the-tests) for what the skips mean. CI (`.github/workflows/ci.yml`) runs a gitleaks secret scan over the full history and the test suite on Python 3.10 and 3.12 with Tesseract installed, on every push.
 
+Every requirement is mapped to its status and the test that proves it in [`docs/traceability.md`](docs/traceability.md). In short: all **Must** requirements are met except FR-17, which is partial (no network monitor was run); FR-18 and FR-19 were not built.
+
 **Evidence produced by the tests and tools**
 
 | Evidence | Where |
@@ -266,7 +273,15 @@ Without `--out`, `dfa record` writes to `fixtures\replay\<model>.json` and `dfa 
 
 ## 10. AI assistance
 
-The design and code were developed with Claude (Anthropic) as a pair programmer. Every suggestion was reviewed, tested, and committed by the author. The final report's AI-assistance log records material help and the outputs that were revised or rejected.
+The design and code were developed with Claude (Anthropic) as a pair programmer. It proposed code, tests, and explanations; the author reviewed each proposal, ran the tests and the walkthrough, and made every commit. Every claim about behavior rests on a test or a recorded run, not on the assistant's word. [`docs/ai-assistance.md`](docs/ai-assistance.md) lists the material help and each output that was revised or rejected (for example, wrong test assumptions, the OCR wrapper that was dropped, and two Must requirements found untested at code freeze).
+
+## 11. Next steps
+
+- Support multi-page and PDF documents.
+- Build the roster summary (FR-18), so a carrier sees every driver at once.
+- Compare runs (FR-19), so a closed deficiency shows as closed.
+- Measure accuracy on real, consented, redacted scans before any operational use.
+- Have a compliance practitioner review rule set v1.
 
 ## Contributing and license
 
