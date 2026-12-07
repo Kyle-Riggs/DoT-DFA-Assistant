@@ -139,7 +139,7 @@ The Windows installer does **not** add Tesseract to PATH, and that is fine: the 
 .venv\Scripts\python.exe -m pytest           # macOS/Linux: .venv/bin/python -m pytest
 ```
 
-**Check:** about 2 minutes, then `248 passed, 2 skipped` (the 2 skips are POSIX-only tests that do not apply on Windows; on macOS/Linux all 250 run). The tests that need Tesseract are skipped when it is missing, so a much larger skip count means step 3 is not finished.
+**Check:** about 2 minutes, then `250 passed, 2 skipped` (the 2 skips are POSIX-only tests that do not apply on Windows; on macOS/Linux all 252 run). The tests that need Tesseract are skipped when it is missing, so a much larger skip count means step 3 is not finished.
 Calling pytest through the environment's Python, as above, makes sure the tests run against the installed package. A bare `pytest` can pick up a different Python on PATH.
 
 ### Step 5 (live mode only). Ollama and the model
@@ -192,7 +192,7 @@ dfa export <run-id>          # writes reports\<run-id>.html and .json
 dfa status <run-id>          # state, round, counts, and full state history
 ```
 
-In the workbench you **review values first**: each document type and date is shown beside its page image, and you accept, correct (new value plus reason), or reject (reason). Once no value is a candidate, the rule engine runs and you **review findings**, disqualifying ones first. You can accept a finding, correct its severity or action, or reject it with a reason. Then press *Finish review* and *Export*.
+In the workbench you **review values first**: each document type and date is shown beside its page image, and you accept, correct (new value plus reason), or reject (reason). Once no value is a candidate, the rule engine runs and you **review findings**, disqualifying ones first. You can accept a finding, correct its severity or action, or reject it with a reason. Then press *Finish review* and *Export*. If you spot a wrong value after it was accepted, click **Change** next to it in the Values table: correcting or rejecting it re-runs the rules as a new round, and earlier rounds are kept.
 
 ### Normal and exception paths (demo walkthrough)
 
@@ -204,6 +204,7 @@ All of these were run end to end by the author with `--date 2026-06-15`, and eve
 | A. Disqualifying condition | `sc02a-noncdl-medical-expired` (non_cdl) | Accept everything | RS-06 *out of date*, **disqualifying**, in the red escalation box: "Do not dispatch the driver until …" |
 | B. Unreadable file, reviewer link, rejected finding | `sc03-mixed-deficiencies` (non_cdl) | Link `road-test.png` to RS-03; reject the RS-01 finding with a reason | RS-03 *unresolved* (never satisfied, FR-22) with its own *unreadable* finding cross-referenced; RS-05 *out of date*; the rejected finding is counted, not shown |
 | C. Reviewer corrects a misread | `sc01-control` (non_cdl) | During value review, correct the medical certificate's expiration date to a past date (e.g. `2026-02-15`), with a reason | RS-06 *out of date* and escalated; the review summary counts one correction, and the action log keeps both the original and the corrected value |
+| C2. Correction after evaluation | `sc01-control` (non_cdl) | Accept every value. During findings review, click **Change** next to the medical certificate's `expiration_date` in the Values table and correct it to `2026-02-15`, with a reason | The run goes back for re-evaluation as round 2; RS-06 *out of date* and escalated; round 1 is kept |
 | D. Gate refusal on a poor scan | `deg-scans` (non_cdl) | Accept everything offered | The low-resolution medical certificate's date was refused by the gate, so RS-06 is *missing* (escalated) and the refusal appears in the unresolved set. This is the safe direction of error |
 | E. Corrupt and zero-byte files | `deg-unreadable-files` (non_cdl) | Link both unreadable files to RS-01 and RS-03 | Both files registered (never dropped); RS-01 and RS-03 *unresolved*, each with an *unreadable* finding |
 | F. Model unavailable, then resume | any | Stop Ollama, then run with `--model` | The run halts (*model unavailable*) after preparation, with the fix printed. Start Ollama, then `dfa resume <run-id> --model …`; extraction continues from *Prepared*. Without a GPU, pass `--replay` a file that does not exist: the run stops in *Prepared* with an error, and `dfa resume <run-id> --replay <real file>` continues it |
@@ -221,7 +222,7 @@ The test suite also covers these exception paths: an invalid request (missing cl
 ## 7. Testing
 
 ```powershell
-.venv\Scripts\python.exe -m pytest            # 248 passed, 2 skipped (about 2 minutes)
+.venv\Scripts\python.exe -m pytest            # 250 passed, 2 skipped (about 2 minutes)
 ```
 
 See [Setup step 4](#step-4-run-the-tests) for what the skips mean. CI (`.github/workflows/ci.yml`) runs a gitleaks secret scan over the full history and the test suite on Python 3.10 and 3.12 with Tesseract installed, on every push.
@@ -268,7 +269,6 @@ Without `--out`, `dfa record` writes to `fixtures\replay\<model>.json` and `dfa 
 - **The gate never repairs.** A correct date written in the wrong format (for example `01/20/2027`) is refused, and the item becomes *missing* until the reviewer adds the value. That is safe but costs reviewer time.
 - **Response time.** A full `dfa run` on the largest fixture took 15.5 s with the live model and 3.1 s in replay (one timed run each; NFR-09 limit is 5 minutes). Review actions felt immediate but were not measured (NFR-10).
 - **Findings concern the file, not the truth of documents.** The system does not verify that a certificate was validly issued.
-- **Correcting after evaluation is not in the workbench.** The workbench offers *correct* and *reject* while a value is still a candidate. Correcting an already-accepted value after the rules have run is supported by the review service and tested (it starts a new round), but this version has no button for it. In the workbench, a new round comes from linking an unreadable file (cases B and E).
 - **No unlinking.** A reviewer's link of an unreadable file cannot be undone in v1; start a new run instead.
 - All interpretations of the design are listed in [`docs/deviations.md`](docs/deviations.md).
 

@@ -21,5 +21,6 @@ Claude (Anthropic) was used as a pair programmer throughout. It proposed code, t
 | Ollama command-line test of an image path with spaces | The CLI silently dropped the image and the model **invented an answer** | Illustrates why every value is gated and reviewed; the pipeline uses the API, which is unaffected |
 | Recording run hit `HTTP 500 CUDA error` on 2 pages | Transient GPU fault | Recorder now keeps earlier answers and retries a failed page once (commit 27) |
 | Two **Must** requirements with no direct test (FR-05, NFR-11) | Found in the final requirement-to-evidence check | Two test-only checks added at code freeze |
+| Reviewer could not correct an already-accepted value from the workbench | Found by an automated headless-browser run of every walkthrough case; the review service supported it, but the page offered no control | A *Change* link on accepted values (commit 30), with two workbench tests; all cases re-run in the browser |
 
 **Validation of AI-generated work.** Every functional claim in the README and the final report rests on a test or a recorded run, not on the assistant's statement. The ground truth in `fixtures/manifest.yaml` was written by hand against the regulation, not computed by the system. The accuracy numbers come from real model answers on the author's machine.

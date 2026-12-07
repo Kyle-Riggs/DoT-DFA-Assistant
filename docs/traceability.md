@@ -21,7 +21,7 @@ The requirements baseline is unchanged since the Assignment 2 design phase: 23 f
 | FR-11 | Every finding cites a subsection | Must | Met | `test_every_rule_cites_a_subsection`, `test_findings_carry_rule_citation_and_source_anchors` |
 | FR-12 | Every finding traceable to document and page, otherwise unresolved | Must | Met | `test_every_presented_finding_is_traceable`; gate refusals become unresolved entries |
 | FR-13 | Candidates never presented or exported as established | Must | Met | `test_open_candidate_blocks_evaluation`, `test_export_refused_while_findings_are_candidates` |
-| FR-14 | Accept, correct, or reject each item, and record it | Must | Met | `test_correction_keeps_the_original_and_logs_both_values`; walkthrough case C |
+| FR-14 | Accept, correct, or reject each item, and record it | Must | Met | `test_correction_keeps_the_original_and_logs_both_values`, `test_an_accepted_value_can_be_changed_after_evaluation`; walkthrough cases C and C2 |
 | FR-15 | Report from reviewed findings, by severity; rejected excluded | Must | Met | `test_rejected_findings_are_left_out_and_counted`; case B |
 | FR-16 | Disqualifying findings as a separate escalation set | Must | Met | `test_escalation_comes_first_names_the_driver_and_matches_ground_truth`; case A |
 | FR-17 | No transmission; sources unmodified | Must | Partial | Loopback-only and source-checksum tests; no network monitor was run |
