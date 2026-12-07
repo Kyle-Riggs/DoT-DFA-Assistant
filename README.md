@@ -76,25 +76,81 @@ runs/, reports/      created at run time (git-ignored)
 
 ## 4. Setup
 
-**Prerequisites**
+The steps below take a Windows machine with nothing installed to a working prototype. Commands are for **PowerShell**. On macOS or Linux, use the alternatives given and write paths with `/` instead of `\`. Open a **new** terminal after each install, so it picks up the new program.
 
-| Needed for | Software |
-|---|---|
-| Everything | Python 3.10 or newer |
-| Running the pipeline (not the unit tests) | Tesseract OCR 4 or 5. Windows: `winget install -e --id UB-Mannheim.TesseractOCR`. Linux: `apt install tesseract-ocr`. macOS: `brew install tesseract` |
-| Live mode only | [Ollama](https://ollama.com) 0.12.7 or newer and `ollama pull qwen3-vl:8b-instruct` (about 6 GB; a GPU with 8 GB or more is recommended) |
+| Step | Needed for | Time |
+|---|---|---|
+| 1. Python and Git | everything | 5 min |
+| 2. Get the code and install it | everything | 2 min |
+| 3. Tesseract OCR | running the pipeline (the unit tests skip without it) | 3 min |
+| 4. Run the tests | checking the install | 2 min |
+| 5. Ollama and the model | **live mode only**. Skip it to use replay mode | 10 min + a 6 GB download |
 
-**Replay mode needs no GPU and no Ollama.** It serves the model answers recorded on the author's machine from `fixtures/replay/qwen3-vl_8b-instruct.json`. Everything else (intake, real OCR, the gate, review, evaluation, report) runs for real.
+**Replay mode needs no GPU and no Ollama.** It serves the model answers recorded on the author's machine from `fixtures/replay/qwen3-vl_8b-instruct.json`. Everything else (intake, real OCR, the gate, review, evaluation, report) runs for real. If you don't want to record model answers yourself and run it live, you can stop after step 4 and go straight to [Running it](#6-running-it).
 
-**Install**
+### Step 1. Python 3.10+ and Git
+
+```powershell
+winget install -e --id Python.Python.3.12
+winget install -e --id Git.Git
+```
+
+macOS: `brew install python@3.12 git`. Ubuntu/Debian: `sudo apt install python3 python3-venv git`.
+**Check** (in a new terminal): `python --version` shows 3.10 or newer, and `git --version` works. If Windows opens the Microsoft Store instead, use `py --version` and write `py` wherever this README says `python`.
+
+### Step 2. Get the code and install it in a virtual environment
 
 ```powershell
 git clone https://github.com/Kyle-Riggs/DoT-DFA-Assistant.git
 cd DoT-DFA-Assistant
 python -m venv .venv
-.venv\Scripts\activate            # macOS/Linux: source .venv/bin/activate
-pip install -e ".[dev]"
+.venv\Scripts\Activate.ps1          # macOS/Linux: source .venv/bin/activate
+python -m pip install -e ".[dev]"
 ```
+
+If PowerShell says *running scripts is disabled on this system*, allow local scripts for your account once, then activate again:
+
+```powershell
+Set-ExecutionPolicy -Scope CurrentUser RemoteSigned
+.venv\Scripts\Activate.ps1
+```
+
+**Check:** the prompt starts with `(.venv)`, and `dfa --help` lists the commands `run, resume, status, review, export, record, accuracy`.
+Every later command assumes the environment is active. If `dfa` is not found, activate again, or call it without activating as `.venv\Scripts\python.exe -m dfa_assistant …`.
+
+### Step 3. Tesseract OCR
+
+```powershell
+winget install -e --id UB-Mannheim.TesseractOCR
+```
+
+macOS: `brew install tesseract`. Ubuntu/Debian: `sudo apt install tesseract-ocr`.
+The Windows installer does **not** add Tesseract to PATH, and that is fine: the prototype looks in `C:\Program Files\Tesseract-OCR` (and the per-user install folder) on its own. If you installed it somewhere else, point to it with `$env:DFA_TESSERACT_CMD = "D:\path\to\tesseract.exe"` (set it permanently with `setx DFA_TESSERACT_CMD "D:\path\to\tesseract.exe"` and open a new terminal).
+**Check:** `& "C:\Program Files\Tesseract-OCR\tesseract.exe" --version` prints a version (on macOS/Linux: `tesseract --version`). If Tesseract cannot be found, `dfa run` stops before reading any page and says how to fix it; the run stays *Registered* and can be continued with `dfa resume`.
+
+### Step 4. Run the tests
+
+```powershell
+.venv\Scripts\python.exe -m pytest           # macOS/Linux: .venv/bin/python -m pytest
+```
+
+**Check:** about 2 minutes, then `248 passed, 2 skipped` (the 2 skips are POSIX-only tests that do not apply on Windows; on macOS/Linux all 250 run). The tests that need Tesseract are skipped when it is missing, so a much larger skip count means step 3 is not finished.
+Calling pytest through the environment's Python, as above, makes sure the tests run against the installed package. A bare `pytest` can pick up a different Python on PATH.
+
+### Step 5 (live mode only). Ollama and the model
+
+```powershell
+winget install -e --id Ollama.Ollama        # or the installer from https://ollama.com
+ollama pull qwen3-vl:8b-instruct            # about 6 GB
+```
+
+macOS: `brew install ollama` or the installer from ollama.com. Linux: the install script on ollama.com.
+Ollama 0.12.7 or newer is needed for this model. It runs in the background on `127.0.0.1:11434`; on Windows and macOS the app starts it, on Linux run `ollama serve` if it is not already running. The author used an NVIDIA RTX 4080 Super (16 GB); a GPU with 8 GB or more is recommended. CPU-only operation was not tested.
+**Check:** `ollama --version` shows 0.12.7 or newer and `ollama list` shows `qwen3-vl:8b-instruct`. If Ollama is not running when you start a live run, the run halts with the fix printed and can be continued with `dfa resume` (case F below).
+
+### Starting over
+
+Runs are kept in `runs\carrier.sqlite` and reports in `reports\`. Both are git-ignored. To start from a clean slate, delete both folders; they are recreated on the next run.
 
 ## 5. Configuration
 
@@ -113,6 +169,8 @@ pip install -e ".[dev]"
 ## 6. Running it
 
 ### Standing it up (one driver, start to finish)
+
+Run these from the repository folder with the environment active. Always pass `--date 2026-06-15` with the fixtures: they were written for that date, and the default (today) gives different results. `dfa run` prints a run id (32 hex characters); copy it into the next commands.
 
 ```powershell
 # 1. Register, OCR, and extract one folder (prints the run id and a summary)
@@ -161,7 +219,7 @@ The test suite also covers these exception paths: an invalid request (missing cl
 .venv\Scripts\python.exe -m pytest            # 248 passed, 2 skipped (about 2 minutes)
 ```
 
-Tests that need Tesseract skip if it is not found. Two POSIX-only tests skip on Windows. CI (`.github/workflows/ci.yml`) runs a gitleaks secret scan over the full history and the test suite on Python 3.10 and 3.12 with Tesseract installed, on every push.
+See [Setup step 4](#step-4-run-the-tests) for what the skips mean. CI (`.github/workflows/ci.yml`) runs a gitleaks secret scan over the full history and the test suite on Python 3.10 and 3.12 with Tesseract installed, on every push.
 
 **Evidence produced by the tests and tools**
 
