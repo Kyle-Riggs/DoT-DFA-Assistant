@@ -103,6 +103,7 @@ def test_reviewer_link_makes_the_item_unresolved_never_satisfied(manifest, rs):
             # The unreadable finding now cites the linked item's subsection (PR-13).
             u = next(x for x in ev.findings if x.doc_id == f"doc:{exp['linked']}")
             assert u.citation == next(r["citation"] for r in rs["rules"] if r["rule_id"] == rid)
+            assert f"The reviewer linked it to {rid} (" in u.statement
 
 
 # ---- determinism (E-03) ------------------------------------------------------------

@@ -173,3 +173,36 @@ def test_full_review_session_through_the_browser(bench):
 def test_reviewer_name_is_required(tmp_path):
     with pytest.raises(ValueError, match="reviewer"):
         make_server(tmp_path / "x.sqlite", "run", reviewer=" ", report_dir=tmp_path)
+
+
+def test_unreadable_files_are_announced_and_offered_where_the_reviewer_decides(bench):
+    client, db, run_id, _ = bench
+    page = client.get("/")[1].decode()
+    # a notice under the header, visible before any scrolling, pointing at the table
+    assert "1 file(s) could not be read: road-test.png" in page and "href='#unreadable'" in page
+    assert page.index("could not be read: road-test.png") < page.index("Confirm a value")
+    while "Confirm a value" in page:
+        _, page = client.post("/value", item_id=current_item(page), action="accept")
+    # first finding is a missing item: the card offers linking an unreadable file to it
+    assert "Is one of the unreadable files this item?" in page
+    assert page.index("Is one of the unreadable files this item?") < page.index("Reject the finding")
+    with RunStore(db) as store:
+        road = next(d for d in store.documents(run_id) if d.filename == "road-test.png")
+    item = current_item(page)
+    rule_id = re.search(r"-r\d+-(RS-\d+)$", item).group(1)
+    status, page = client.post("/link", doc_id=road.doc_id, rule_id=rule_id, reason="looks like it")
+    assert f"linked to {rule_id}" in page and "could not be read: road-test.png" not in page  # notice gone
+
+
+def test_an_unreadable_file_finding_offers_a_link_beside_accept(tmp_path, manifest):
+    server, client, db, run_id = open_bench(tmp_path, manifest, "deg-unreadable-files")
+    try:
+        page = client.get("/")[1].decode()
+        while "Confirm a value" in page:
+            _, page = client.post("/value", item_id=current_item(page), action="accept")
+        while "Review a finding" in page and "unreadable file: unreadable" not in page and "outcome <b>unreadable" not in page:
+            _, page = client.post("/finding", item_id=current_item(page), action="accept")
+        assert "Is this file a required item?" in page and "Link file to item" in page
+    finally:
+        server.shutdown()
+        server.server_close()

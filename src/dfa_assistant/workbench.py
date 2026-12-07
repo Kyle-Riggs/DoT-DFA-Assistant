@@ -207,6 +207,12 @@ class Handler(BaseHTTPRequestHandler):
                f"<span>Reviewer: {_e(self.wb.reviewer)}</span></header><main>"]
         if msg:
             out.append(f"<div class='msg'>{_e(msg)}</div>")
+        unlinked = self._unlinked_unreadable(store, docs)
+        if unlinked and state in (RunState.VALUES_IN_REVIEW, RunState.FINDINGS_IN_REVIEW):
+            names = ", ".join(d.filename for d in unlinked)
+            out.append(f"<div class='msg'>{len(unlinked)} file(s) could not be read: {_e(names)}. If one of them "
+                       "appears to be a required item, <a href='#unreadable'>link it to that item</a>; the item "
+                       "will be reported unresolved, never satisfied.</div>")
         if ok:
             out.append(f"<div class='msg ok'>{_e(ok)}</div>")
 
@@ -216,7 +222,7 @@ class Handler(BaseHTTPRequestHandler):
             out.append(self._page_panel(docs, item.doc_id, item.page))
             out.append("</div><div>")
             out.append(self._value_card(store, item, docs) if item.kind == "value"
-                       else self._finding_card(store, item))
+                       else self._finding_card(store, item, docs))
             out.append("</div></div>")
         elif state is RunState.FINDINGS_IN_REVIEW:
             out.append("<div class='card'><h3>All findings reviewed</h3><p>Finish the review to allow export. "
@@ -283,7 +289,41 @@ class Handler(BaseHTTPRequestHandler):
                              "<button class='reject'>Reject</button>")
                 + "</div>")
 
-    def _finding_card(self, store, item) -> str:
+    def _unlinked_unreadable(self, store, docs) -> list:
+        linked = {l.doc_id for l in store.links(self.wb.run_id)}
+        return [d for d in docs.values() if d.read_state != "readable" and d.doc_id not in linked]
+
+    def _applicable_rules(self, store) -> list:
+        from .evaluation import rule_applies
+        run = store.get_run(self.wb.run_id)
+        return [r for r in load_pinned_rule_set(store, self.wb.run_id)["rules"]
+                if rule_applies(r, run.driver_class, run.medical_variance)]
+
+    def _contextual_link(self, store, f, docs) -> str:
+        """Offer a link right where the reviewer decides: on an unreadable file, or on an item not found."""
+        unlinked = self._unlinked_unreadable(store, docs)
+        if f.outcome == "unreadable" and f.doc_id in {d.doc_id for d in unlinked}:
+            opts = "".join(f"<option value='{_e(r['rule_id'])}'>{_e(r['rule_id'])}: {_e(r['required_item'])}</option>"
+                           for r in self._applicable_rules(store))
+            return ("<div class='card'><h3>Is this file a required item?</h3><p class='muted'>If the unreadable "
+                    "file appears to be one of the required items, link it. That item will be reported unresolved, "
+                    "never satisfied. Then review this finding.</p>"
+                    + self._form("/link", {"doc_id": f.doc_id},
+                                 f"<label>Required item</label><select name='rule_id'>{opts}</select>"
+                                 "<label>Reason (required)</label><input type='text' name='reason'>"
+                                 "<button>Link file to item</button>") + "</div>")
+        if f.outcome == "missing" and f.rule_id and unlinked:
+            opts = "".join(f"<option value='{_e(d.doc_id)}'>{_e(d.filename)} ({_e(d.read_reason)})</option>"
+                           for d in unlinked)
+            return ("<div class='card'><h3>Is one of the unreadable files this item?</h3><p class='muted'>If so, "
+                    "link it: the item will be reported unresolved instead of missing, never satisfied.</p>"
+                    + self._form("/link", {"rule_id": f.rule_id},
+                                 f"<label>Unreadable file</label><select name='doc_id'>{opts}</select>"
+                                 "<label>Reason (required)</label><input type='text' name='reason'>"
+                                 "<button>Link file to this item</button>") + "</div>")
+        return ""
+
+    def _finding_card(self, store, item, docs) -> str:
         f = next(x for x in store.findings(self.wb.run_id) if x.finding_id == item.item_id)
         sev = f"<span class='sev-{_e(f.severity)}'>{_e(f.severity)}</span>" if f.severity else "n/a"
         card = ("<div class='card'><h3>Review a finding</h3>"
@@ -291,6 +331,7 @@ class Handler(BaseHTTPRequestHandler):
                 f" · severity {sev}<br>{_e(f.statement)}</p>"
                 + self._form("/finding", {"item_id": f.finding_id, "action": "accept"},
                              "<button class='accept'>Accept</button>") + "</div>")
+        card += self._contextual_link(store, f, docs)
         if f.outcome != "satisfied":
             sel = "".join(f"<option{' selected' if s == f.severity else ''}>{s}</option>" for s in review.SEVERITIES)
             card += ("<div class='card'><h3>Correct severity or action</h3><p class='muted'>The outcome and "
@@ -312,10 +353,7 @@ class Handler(BaseHTTPRequestHandler):
         unreadable = [d for d in docs.values() if d.read_state != "readable"]
         if not unreadable:
             return ""
-        run = store.get_run(self.wb.run_id)
-        from .evaluation import rule_applies
-        rules = [r for r in load_pinned_rule_set(store, self.wb.run_id)["rules"]
-                 if rule_applies(r, run.driver_class, run.medical_variance)]
+        rules = self._applicable_rules(store)
         rows = []
         for d in unreadable:
             if d.doc_id in linked:
@@ -328,7 +366,7 @@ class Handler(BaseHTTPRequestHandler):
                               f"<select name='rule_id'>{opts}</select><input type='text' name='reason' "
                               "placeholder='Reason (required)'><button>Link</button>")
             rows.append(f"<tr><td>{_e(d.filename)}</td><td>{_e(d.read_reason)}</td><td>{form}</td></tr>")
-        return ("<div class='card'><h3>Unreadable files</h3><p class='muted'>If an unreadable file appears to be a "
+        return ("<div class='card' id='unreadable'><h3>Unreadable files</h3><p class='muted'>If an unreadable file appears to be a "
                 "required item, link it. The item will be reported unresolved, never satisfied.</p><table>"
                 "<tr><th>File</th><th>Reason</th><th>Link to required item</th></tr>" + "".join(rows) + "</table></div>")
 

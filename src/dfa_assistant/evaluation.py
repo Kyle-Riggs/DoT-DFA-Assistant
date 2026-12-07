@@ -215,7 +215,9 @@ def _unreadable_finding(doc: EvalDocument, linked_rule: Mapping[str, Any] | None
     citation = linked_rule["citation"] if linked_rule else GENERAL_CITATION
     reason = doc.read_reason or "unreadable"
     action = "Obtain a legible copy and replace the file."
-    statement = (f"File {doc.filename} could not be read ({reason.replace('_', ' ')}). "
+    linked = (f" The reviewer linked it to {linked_rule['rule_id']} ({linked_rule['required_item']}); "
+              "that item is reported unresolved." if linked_rule else "")
+    statement = (f"File {doc.filename} could not be read ({reason.replace('_', ' ')}).{linked} "
                  f"It cannot satisfy any requirement. Action: {action} [49 CFR {citation}]")
     return Finding(None, doc.doc_id, citation, UNREADABLE, RECORDKEEPING, statement, action,
                    (Anchor(doc.doc_id, doc.filename, None),))
