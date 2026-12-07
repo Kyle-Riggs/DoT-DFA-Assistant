@@ -1,0 +1,90 @@
+{
+  "model": {
+    "id": "qwen3-vl:8b-instruct",
+    "version": "70e58e37beb15464e19aa903dedb2cba828b89c0fb186f75ff2738c7347b96eb",
+    "runtime": "ollama 0.40.21"
+  },
+  "prompt_version": "p1",
+  "recorded_at": "2026-12-06T22:41:38+00:00",
+  "totals": {
+    "documents": 99,
+    "type_correct": 99,
+    "dates_expected": 63,
+    "dates_correct": 62,
+    "dates_wrong": 0,
+    "dates_missing": 1,
+    "dates_extra": 0,
+    "refused_by_gate": 5,
+    "extraction_failed": 0,
+    "outcomes": 105,
+    "outcomes_correct": 104,
+    "false_satisfied": 0
+  },
+  "per_fixture": [
+    {
+      "fixture": "sc01-control",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "sc02a-noncdl-medical-expired",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "sc02b-cdl-medical-lapsed",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "sc03-mixed-deficiencies",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "bnd-annual-11mo",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "bnd-annual-12mo",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "bnd-annual-13mo",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "bnd-medical-expires-on-evaluation-date",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "deg-unreadable-files",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "deg-scans",
+      "outcomes_wrong": [
+        "RS-06: missing (truth satisfied)"
+      ]
+    },
+    {
+      "fixture": "sup-expired-and-current-medical",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "cls-cdl-entered-as-noncdl",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "cls-noncdl-entered-as-cdl",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "var-declared-certificate-missing",
+      "outcomes_wrong": []
+    },
+    {
+      "fixture": "var-declared-certificate-present",
+      "outcomes_wrong": []
+    }
+  ],
+  "errors": [
+    "deg-scans/medical-certificate.png: expiration_date missing, truth 2027-01-20"
+  ]
+}
