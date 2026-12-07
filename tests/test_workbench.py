@@ -206,3 +206,61 @@ def test_an_unreadable_file_finding_offers_a_link_beside_accept(tmp_path, manife
     finally:
         server.shutdown()
         server.server_close()
+
+
+def test_an_accepted_value_can_be_changed_after_evaluation(tmp_path, manifest):
+    """The reviewer spots a misread date while reviewing findings: Change -> correct -> new round."""
+    server, client, db, run_id = open_bench(tmp_path, manifest, "sc01-control")
+    try:
+        page = client.get("/")[1].decode()
+        while "Confirm a value" in page:
+            _, page = client.post("/value", item_id=current_item(page), action="accept")
+        assert "Review a finding" in page and "round 1" in page
+        with RunStore(db) as store:
+            med = next(v for v in store.values(run_id) if v.field == "expiration_date")
+        # every accepted value offers a Change link while findings are in review
+        assert f"/?edit={med.value_id}#change" in page
+        status, body, _ = client.get(f"/?edit={med.value_id}")
+        body = body.decode()
+        assert status == 200 and "Change an accepted value" in body and "(accepted)" in body
+        assert "Accept: matches the page" not in body  # already accepted: only correct or reject
+        assert f"/page/{med.doc_id}/1" in body  # shown beside its page
+        # a correction without a reason is refused and changes nothing
+        _, page = client.post("/value", item_id=med.value_id, action="correct", new_value="2026-02-15")
+        assert "reason" in page.lower() and "round 1" in page
+        _, page = client.post("/value", item_id=med.value_id, action="correct", new_value="2026-02-15",
+                              reason="page shows 02/15/2026")
+        assert "round 2" in page and "Review a finding" in page
+        with RunStore(db) as store:
+            assert store.current_state(run_id) is RunState.FINDINGS_IN_REVIEW
+            rs06 = next(f for f in store.findings(run_id) if f.rule_id == "RS-06")
+            assert (rs06.outcome, rs06.severity) == ("out_of_date", "disqualifying")
+            assert store.findings(run_id, round=1)  # the earlier round is kept
+            log = [e for e in store.review_log(run_id) if e["action"] == "correct"]
+            assert len(log) == 1 and log[0]["prior_value"] == "2027-01-20" and log[0]["new_value"] == "2026-02-15"
+        # the replaced value is no longer accepted, so it offers no Change link; an unknown id shows the queue
+        assert f"/?edit={med.value_id}#change" not in page
+        status, body, _ = client.get("/?edit=nope")
+        assert status == 200 and "Change an accepted value" not in body.decode()
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_change_is_not_offered_once_the_review_is_finished(tmp_path, manifest):
+    server, client, db, run_id = open_bench(tmp_path, manifest, "sc01-control")
+    try:
+        page = client.get("/")[1].decode()
+        while "Confirm a value" in page:
+            _, page = client.post("/value", item_id=current_item(page), action="accept")
+        while "Review a finding" in page:
+            _, page = client.post("/finding", item_id=current_item(page), action="accept")
+        _, page = client.post("/finish")
+        with RunStore(db) as store:
+            any_value = store.values(run_id)[0].value_id
+        assert "?edit=" not in page
+        body = client.get(f"/?edit={any_value}")[1].decode()
+        assert "Change an accepted value" not in body
+    finally:
+        server.shutdown()
+        server.server_close()

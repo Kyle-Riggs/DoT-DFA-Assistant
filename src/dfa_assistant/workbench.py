@@ -45,7 +45,7 @@ header b{font-size:16px}main{padding:14px 18px}
 .page{border:1px solid #ccc;background:#fafafa;text-align:center;min-height:200px}
 .page img{max-width:100%;height:auto;display:block}
 .card{border:1px solid #ddd;border-radius:6px;padding:12px 14px;margin-bottom:14px;overflow-x:auto}
-td{overflow-wrap:anywhere}
+td{overflow-wrap:anywhere}td.nw{white-space:nowrap;overflow-wrap:normal}
 .card h3{margin:0 0 8px;font-size:15px}
 label{display:block;margin:6px 0 2px;font-weight:600}
 input[type=text],input[type=date],select,textarea{width:100%;box-sizing:border-box;padding:5px;font:inherit}
@@ -115,7 +115,7 @@ class Handler(BaseHTTPRequestHandler):
         with self.wb.open() as store:
             if not parts:
                 q = parse_qs(url.query)
-                body = self._render(store, q.get("msg", [""])[0], q.get("ok", [""])[0])
+                body = self._render(store, q.get("msg", [""])[0], q.get("ok", [""])[0], q.get("edit", [""])[0])
                 return self._send(200, body.encode("utf-8"), "text/html; charset=utf-8")
             if len(parts) == 3 and parts[0] == "page":
                 return self._page_image(store, parts[1], parts[2])
@@ -192,7 +192,7 @@ class Handler(BaseHTTPRequestHandler):
                          for k, v in {"token": self.wb.token, **fields}.items())
         return f'<form method="post" action="{action}">{hidden}{inner}</form>'
 
-    def _render(self, store: RunStore, msg: str, ok: str) -> str:
+    def _render(self, store: RunStore, msg: str, ok: str, edit: str = "") -> str:
         run_id = self.wb.run_id
         run = store.get_run(run_id)
         state = store.current_state(run_id)
@@ -216,12 +216,21 @@ class Handler(BaseHTTPRequestHandler):
         if ok:
             out.append(f"<div class='msg ok'>{_e(ok)}</div>")
 
-        if queue:
+        reviewing = state in (RunState.VALUES_IN_REVIEW, RunState.FINDINGS_IN_REVIEW)
+        changing = next((v for v in store.values(run_id) if v.value_id == edit and v.status == "accepted"),
+                        None) if (edit and reviewing) else None
+        if changing:
+            out.append("<div class='grid' id='change'><div>")
+            out.append(self._page_panel(docs, changing.doc_id, changing.page))
+            out.append("</div><div>")
+            out.append(self._value_card(store, changing.value_id, docs, revisit=True))
+            out.append("</div></div>")
+        elif queue:
             item = queue[0]
             out.append("<div class='grid'><div>")
             out.append(self._page_panel(docs, item.doc_id, item.page))
             out.append("</div><div>")
-            out.append(self._value_card(store, item, docs) if item.kind == "value"
+            out.append(self._value_card(store, item.item_id, docs) if item.kind == "value"
                        else self._finding_card(store, item, docs))
             out.append("</div></div>")
         elif state is RunState.FINDINGS_IN_REVIEW:
@@ -243,7 +252,7 @@ class Handler(BaseHTTPRequestHandler):
 
         if state in (RunState.VALUES_IN_REVIEW, RunState.FINDINGS_IN_REVIEW):
             out.append(self._link_card(store, docs))
-        out.append(self._overview(store, docs, queue))
+        out.append(self._overview(store, docs, queue, reviewing))
         out.append("</main></body></html>")
         return "".join(out)
 
@@ -259,8 +268,9 @@ class Handler(BaseHTTPRequestHandler):
                 f"<p class='muted'>{_e(doc.filename)}, page {page or 1} of {doc.page_count} · "
                 f"<a href='{src}' target='_blank'>open full size</a></p>")
 
-    def _value_card(self, store, item, docs) -> str:
-        v = next(x for x in store.values(self.wb.run_id) if x.value_id == item.item_id)
+    def _value_card(self, store, value_id, docs, revisit: bool = False) -> str:
+        """The value beside its page. ``revisit``: an already-accepted value the reviewer chose to change."""
+        v = next(x for x in store.values(self.wb.run_id) if x.value_id == value_id)
         rs = load_pinned_rule_set(store, self.wb.run_id)
         if v.field == "document_type":
             opts = "".join(f"<option value='{_e(t)}'{' selected' if t == v.value else ''}>{_e(spec['label'])}</option>"
@@ -273,11 +283,20 @@ class Handler(BaseHTTPRequestHandler):
             shown = v.value
         origin = f"proposed by {_e(v.model_id)}" if v.origin == "model" else "entered by a reviewer"
         flag = " <span class='muted'>(ground-truth harness)</span>" if v.flags == "ground_truth" else ""
-        return ("<div class='card'><h3>Confirm a value</h3>"
-                f"<p><b>{_e(docs[v.doc_id].filename)}</b>, page {v.page}<br>{_e(v.field.replace('_', ' '))}: "
-                f"<b>{_e(shown)}</b><br><span class='muted'>{origin}</span>{flag}</p>"
-                + self._form("/value", {"item_id": v.value_id, "action": "accept"},
-                             "<button class='accept'>Accept: matches the page</button>")
+        if revisit:
+            head = ("<div class='card'><h3>Change an accepted value</h3>"
+                    f"<p><b>{_e(docs[v.doc_id].filename)}</b>, page {v.page}<br>{_e(v.field.replace('_', ' '))}: "
+                    f"<b>{_e(shown)}</b> (accepted)<br><span class='muted'>{origin}</span>{flag}</p>"
+                    "<p class='muted'>Correcting or rejecting it sends the run back to value review. If the rules "
+                    "have already run, they run again as a new round; earlier rounds are kept.</p>"
+                    "<p><a href='/'>Cancel and go back</a></p>")
+        else:
+            head = ("<div class='card'><h3>Confirm a value</h3>"
+                    f"<p><b>{_e(docs[v.doc_id].filename)}</b>, page {v.page}<br>{_e(v.field.replace('_', ' '))}: "
+                    f"<b>{_e(shown)}</b><br><span class='muted'>{origin}</span>{flag}</p>"
+                    + self._form("/value", {"item_id": v.value_id, "action": "accept"},
+                                 "<button class='accept'>Accept: matches the page</button>"))
+        return (head
                 + "</div><div class='card'><h3>Correct it</h3>"
                 + self._form("/value", {"item_id": v.value_id, "action": "correct"},
                              f"<label>Correct value</label>{editor}<label>Reason (required)</label>"
@@ -370,7 +389,7 @@ class Handler(BaseHTTPRequestHandler):
                 "required item, link it. The item will be reported unresolved, never satisfied.</p><table>"
                 "<tr><th>File</th><th>Reason</th><th>Link to required item</th></tr>" + "".join(rows) + "</table></div>")
 
-    def _overview(self, store, docs, queue) -> str:
+    def _overview(self, store, docs, queue, reviewing: bool = False) -> str:
         current = queue[0].item_id if queue else None
         rows = []
         for f in store.findings(self.wb.run_id):
@@ -383,10 +402,12 @@ class Handler(BaseHTTPRequestHandler):
         for v in store.values(self.wb.run_id):
             cls = " class='cur'" if v.value_id == current else ""
             vrows.append(f"<tr{cls}><td>{_e(docs[v.doc_id].filename)}</td><td>{_e(v.field)}</td><td>{_e(v.value)}</td>"
-                         f"<td>{_e(v.origin)}{' (harness)' if v.flags == 'ground_truth' else ''}</td><td>{_e(v.status)}</td></tr>")
+                         f"<td>{_e(v.origin)}{' (harness)' if v.flags == 'ground_truth' else ''}</td><td class='nw'>{_e(v.status)}</td>"
+                         + (f"<td class='nw'><a href='/?edit={quote(v.value_id)}#change'>Change</a></td>"
+                            if reviewing and v.status == "accepted" else "<td></td>") + "</tr>")
         return ("<div class='grid'><div class='card'><h3>Findings (live round)</h3>" + findings + "</div>"
                 "<div class='card'><h3>Values</h3><table><tr><th>File</th><th>Field</th><th>Value</th><th>Origin</th>"
-                "<th>Status</th></tr>" + "".join(vrows) + "</table></div></div>")
+                "<th>Status</th><th></th></tr>" + "".join(vrows) + "</table></div></div>")
 
 
 def make_server(store_path: str | Path, run_id: str, *, reviewer: str, report_dir: str | Path,
