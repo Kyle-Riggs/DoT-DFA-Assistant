@@ -222,3 +222,38 @@ def test_link_does_not_override_a_satisfied_item(rs):
 ])
 def test_add_months_clamps_to_month_end(start, months, expected):
     assert add_months(start, months) == expected
+
+
+# ---- requirement audit (FR-05, NFR-11) -----------------------------------------------
+
+def test_removing_a_rule_from_the_rule_set_removes_only_its_finding(manifest, rs, tmp_path):
+    """FR-05: the rules live in the rule set, not in code. Dropping one entry from an
+    edited copy changes the findings by exactly that entry, with no code change."""
+    for removed in [r["rule_id"] for r in rs["rules"]]:
+        data = yaml.safe_load((ROOT / "rulesets" / "v1.yaml").read_text(encoding="utf-8"))
+        data["version"] = f"1-without-{removed}"
+        data["rules"] = [r for r in data["rules"] if r["rule_id"] != removed]
+        path = tmp_path / f"without-{removed}.yaml"
+        path.write_text(yaml.safe_dump(data, sort_keys=False, allow_unicode=True), encoding="utf-8")
+        edited = load_rule_set(path)
+        for fx in manifest["fixtures"]:
+            before = [f for f in run(fx, rs).findings if f.rule_id != removed]
+            assert list(run(fx, edited).findings) == before, (removed, fx["id"])
+
+
+def test_no_model_code_is_reachable_from_rule_evaluation_or_review():
+    """NFR-11 / NFR-16: only the extraction step (and the command line that wires it)
+    imports the model client; evaluation, review, the report, and the store never do."""
+    import ast
+
+    src = ROOT / "src" / "dfa_assistant"
+    allowed = {"model.py", "extraction.py", "cli.py"}
+    for py in sorted(src.glob("*.py")):
+        if py.name in allowed:
+            continue
+        for node in ast.walk(ast.parse(py.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.ImportFrom):
+                mod = (node.module or "").split(".")[-1]
+                assert mod not in {"model", "extraction"}, py.name
+            elif isinstance(node, ast.Import):
+                assert not any(a.name.endswith((".model", ".extraction")) for a in node.names), py.name
