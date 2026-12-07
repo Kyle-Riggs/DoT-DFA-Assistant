@@ -228,7 +228,7 @@
 <polygon points="49,849 49,859 58,854" fill="#868e96"/>
 <text x="66" y="857" font-size="9.5" fill="#495057" text-anchor="start">Maintenance, offline — versioned rule edit</text>
 <text x="26" y="877" font-size="9" fill="#1f3d5c" text-anchor="start" font-weight="700">I-n</text>
-<text x="66" y="877" font-size="9.5" fill="#495057" text-anchor="start">Interface, specified in the design report (A2 §7.5)</text>
+<text x="66" y="877" font-size="9.5" fill="#495057" text-anchor="start">Interface between components (I-1 to I-16)</text>
 <rect x="330" y="806" width="22" height="12" rx="2" fill="#f1ebfa" stroke="#7b5ea7"/>
 <text x="360" y="817" font-size="9.5" fill="#495057" text-anchor="start">AI-assisted — probabilistic, candidate output</text>
 <rect x="330" y="826" width="22" height="12" rx="2" fill="#e6f4f1" stroke="#3a8f7f"/>

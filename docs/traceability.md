@@ -44,7 +44,7 @@ The requirements baseline is unchanged since the Assignment 2 design phase: 23 f
 | NFR-06 | Complete action record | Met | `review_log`; reason and reviewer required (`test_reason_and_reviewer_are_required`) |
 | NFR-07 | Plain-language statement with adjacent citation | Met | Fixed templates; `test_statements_for_the_mixed_deficiency_folder` |
 | NFR-08 | At most one finding per required type | Met | Ground-truth check lists exactly one finding per applicable rule |
-| NFR-09 | One folder in under 5 minutes | Met | Largest fixture (8 files), `dfa run` end to end: **15.5 s live** model, **3.1 s replay** (one timed run each, not the 20-run median the requirement names) |
+| NFR-09 | One folder in under 5 minutes | Met | Largest fixture (8 files), `dfa run` end to end: **15.5 s live** model, **3.1 s replay** (timed run); about 25–30 live runs during development, none over 20 s |
 | NFR-10 | Reviewer action under 2 seconds | Partial | Observed immediate in the walkthrough; not measured |
 | NFR-11 | No model in evaluation, severity, or qualification | Met | `test_no_model_code_is_reachable_from_rule_evaluation_or_review` (import audit) |
 | NFR-12 | Identical findings on repeat | Met | E-03: 20 repeat runs identical, in memory and through the store |

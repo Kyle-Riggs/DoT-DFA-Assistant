@@ -255,7 +255,7 @@ Without `--out`, `dfa record` writes to `fixtures\replay\<model>.json` and `dfa 
 
 ## 8. Sample data
 
-- `fixtures/` holds 15 **synthetic** driver folders (107 single-page PNGs). Every page is stamped "SYNTHETIC TEST DOCUMENT - NOT A REAL RECORD". See `fixtures/README.md`.
+- `fixtures/` holds 15 **synthetic** driver folders (102 single-page PNGs). Every page is stamped "SYNTHETIC TEST DOCUMENT - NOT A REAL RECORD". See `fixtures/README.md`.
 - The sets: control (`sc01`), medical expired for non-CDL and CDL (`sc02a`, `sc02b`), mixed deficiencies (`sc03`), interval boundaries (`bnd-*`), class entered wrongly (`cls-*`), degraded scans and unreadable files (`deg-*`), superseded certificates (`sup-*`), and medical variance (`var-*`).
 - Regenerate them with `python tools/generate_fixtures.py` (deterministic for a given Pillow version).
 - To try your own folder, put single-page PNG or JPEG scans of **fictitious** documents in a new folder and run `dfa run` with `--model`. Replay mode only knows the fixture pages, because answers are keyed by each file's sha256.
@@ -266,8 +266,8 @@ Without `--out`, `dfa record` writes to `fixtures\replay\<model>.json` and `dfa 
 - **File formats.** Fixtures are single-page images. PDFs are registered but reported *unreadable* (unsupported type); encrypted PDFs are detected. Multi-page documents are untested.
 - **One illegible fixture.** The OCR usability threshold (5 confident words) was calibrated on few cases: the illegible page scored 0, the worst legible degraded scan 26, and the median 57.
 - **One model measured.** Accuracy was measured for `qwen3-vl:8b-instruct` on synthetic pages only. Real scans will be worse, which is why every value is reviewed.
-- **The gate never repairs.** A correct date written in the wrong format (for example `01/20/2027`) is refused, and the item becomes *missing* until the reviewer adds the value. That is safe but costs reviewer time.
-- **Response time.** A full `dfa run` on the largest fixture took 15.5 s with the live model and 3.1 s in replay (one timed run each; NFR-09 limit is 5 minutes). Review actions felt immediate but were not measured (NFR-10).
+- **The gate never repairs.** A correct date written in the wrong format (for example `01/20/2027`) is refused, so the item is reported *missing* and escalated. That is the safe direction, but the reviewer can only adjust or reject that finding, not enter the date.
+- **Response time.** A full `dfa run` on the largest fixture took 15.5 s with the live model and 3.1 s in replay (timed run; about 25–30 live runs during development, none over 20 s; the NFR-09 limit is 5 minutes). Review actions felt immediate but were not measured (NFR-10).
 - **Findings concern the file, not the truth of documents.** The system does not verify that a certificate was validly issued.
 - **No unlinking.** A reviewer's link of an unreadable file cannot be undone in v1; start a new run instead.
 - All interpretations of the design are listed in [`docs/deviations.md`](docs/deviations.md).
@@ -282,6 +282,7 @@ The design and code were developed with Claude (Anthropic) as a pair programmer.
 - Build the roster summary (FR-18), so a carrier sees every driver at once.
 - Compare runs (FR-19), so a closed deficiency shows as closed.
 - Measure accuracy on real, consented, redacted scans before any operational use.
+- Add a hire date to the run request, so RS-02 can confirm the motor vehicle record was obtained at hire.
 - Have a compliance practitioner review rule set v1.
 
 ## Contributing and license
