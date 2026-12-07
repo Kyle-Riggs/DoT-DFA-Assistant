@@ -284,7 +284,9 @@ def render_html(report: dict[str, Any]) -> str:
                    for d in report["documents"]) + "</table>")
 
     a = report["review_summary"]["actions"]
-    out.append("<h2>Review summary</h2><table>" + th(["Item", "Accepted", "Corrected", "Rejected"])
+    out.append("<h2>Review summary</h2><p class=\"muted\">Reviewer actions across all evaluation rounds "
+               f"(this report shows round {run['evaluation_round']}).</p><table>"
+               + th(["Actions on", "Accept", "Correct", "Reject"])
                + "".join(f"<tr><td>{k}s</td><td>{v['accept']}</td><td>{v['correct']}</td><td>{v['reject']}</td></tr>"
                          for k, v in a.items())
                + f"</table><p class=\"muted\">Rejected findings are not shown: "
